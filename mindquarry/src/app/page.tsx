@@ -10,6 +10,7 @@ import { getRichTextPreview } from "@/lib/utils";
 import { applyQueryVote } from "@/lib/votes";
 import { revalidatePath } from "next/cache";
 import { isGlobalAdmin } from "@/lib/admin";
+import { buildQuarryAccessCondition } from "@/lib/visibility";
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ sort?: string }> }) {
     const rawHeaders = await headers();
@@ -20,6 +21,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
     const feedFollowingLimit = MindQuarryConfig.FORUM.FEED_FOLLOWING_LIMIT;
     const feedQueryLimit = MindQuarryConfig.FORUM.FEED_QUERY_LIMIT;
     const minScoreVisibility = MindQuarryConfig.FORUM.MIN_SCORE_VISIBILITY;
+    const quarryAccessCondition = buildQuarryAccessCondition(session?.user?.id, viewerIsGlobalAdmin);
 
     async function voteQuery(formData: FormData) {
         "use server";
@@ -51,6 +53,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
             ])
             .where("follows.follower_id", "=", session.user.id)
             .where("queries.is_hidden", "=", false)
+            .where(quarryAccessCondition)
             .orderBy("queries.created_at", "desc")
             .limit(feedFollowingLimit);
     }
@@ -65,7 +68,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
             "quarries.name as quarry_name",
             eb.fn.coalesce("query_views.views", sql<number>`0`).as("views")
         ])
-        .where("queries.is_hidden", "=", false);
+        .where("queries.is_hidden", "=", false)
+        .where(quarryAccessCondition);
 
     if (sort === "top") {
         queriesQuery = queriesQuery.orderBy("queries.score", "desc").orderBy("queries.created_at", "desc");
@@ -93,7 +97,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
                         </div>
                         <div className="flex snap-x gap-4 overflow-x-auto pb-2">
                             {followFeed.map(fq => (
-                                <Link href={`/q/${fq.quarry_name}/query/${fq.id}`} key={fq.id} className="soft-card snap-start w-[290px] shrink-0 p-5">
+                                <Link href={`/q/${fq.quarry_name}/query/${fq.id}`} key={fq.id} className="soft-card snap-start w-72.5 shrink-0 p-5">
                                     <div className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-600 dark:text-sky-400">q/{fq.quarry_name}</div>
                                     <h3 className="mt-3 text-lg font-semibold leading-tight text-balance">{fq.title}</h3>
                                     {getRichTextPreview(fq.body || "", 120) && <p className="mt-3 line-clamp-3 text-sm leading-6 text-muted-foreground">{getRichTextPreview(fq.body || "", 120)}</p>}
@@ -144,7 +148,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ s
                                         {q.title}
                                     </Link>
                                     {getRichTextPreview(q.body || "") && (
-                                        <p className="mt-3 line-clamp-3 break-words text-sm leading-7 text-muted-foreground">
+                                        <p className="mt-3 line-clamp-3 wrap-break-word text-sm leading-7 text-muted-foreground">
                                             {getRichTextPreview(q.body || "")}
                                         </p>
                                     )}

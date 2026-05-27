@@ -1,8 +1,7 @@
 import { chromium, type FullConfig, type Page } from '@playwright/test'
 import { promises as fs } from 'fs'
-import path from 'path'
 
-import { authStatePath, readPlaywrightCredentials } from './auth.shared'
+import { authStateDir, buildSeededPlaywrightUsers, readPlaywrightCredentials, type PlaywrightSeededUser } from './auth.shared'
 
 async function dismissCookieNotice(page: Page) {
   const cookieButton = page.getByRole('button', { name: 'Dismiss cookie notice' })
@@ -73,6 +72,32 @@ async function signUp(page: Page, username: string, email: string, password: str
   }
 }
 
+async function provisionStorageState(config: {
+  browser: Awaited<ReturnType<typeof chromium.launch>>
+  baseURL: string
+  seededUser: PlaywrightSeededUser
+}) {
+  const context = await config.browser.newContext({ baseURL: config.baseURL })
+  await context.addInitScript(() => {
+    window.localStorage.setItem('mq.cookie.notice.dismissed', 'true')
+  })
+  const page = await context.newPage()
+
+  const loggedIn = await tryLogin(page, config.seededUser.username, config.seededUser.password)
+
+  if (!loggedIn) {
+    if (config.seededUser.key === 'admin') {
+      await signUp(page, config.seededUser.username, config.seededUser.email, config.seededUser.password)
+    } else {
+      await context.close()
+      throw new Error(`Failed to sign in seeded Playwright user ${config.seededUser.username}. Run postgres/test_admin.sql before Playwright coverage.`)
+    }
+  }
+
+  await context.storageState({ path: config.seededUser.storageStatePath })
+  await context.close()
+}
+
 export default async function globalSetup(config: FullConfig) {
   const baseURL = config.projects[0]?.use?.baseURL
   if (typeof baseURL !== 'string' || !baseURL) {
@@ -80,18 +105,18 @@ export default async function globalSetup(config: FullConfig) {
   }
 
   const credentials = await readPlaywrightCredentials()
-  await fs.mkdir(path.dirname(authStatePath), { recursive: true })
+  const seededUsers = buildSeededPlaywrightUsers(credentials)
+  await fs.mkdir(authStateDir, { recursive: true })
 
   const browser = await chromium.launch()
-  const context = await browser.newContext({ baseURL })
-  const page = await context.newPage()
 
-  const loggedIn = await tryLogin(page, credentials.username, credentials.password)
-
-  if (!loggedIn) {
-    await signUp(page, credentials.username, credentials.email, credentials.password)
+  for (const seededUser of seededUsers) {
+    await provisionStorageState({
+      browser,
+      baseURL,
+      seededUser,
+    })
   }
 
-  await context.storageState({ path: authStatePath })
   await browser.close()
 }

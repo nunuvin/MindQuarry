@@ -39,9 +39,10 @@ At a product level, this app is a Q&A system with community boundaries, moderati
 
 - Quarry admins and moderators with separate capabilities
 - Pending-review queues and moderation history
+- Quarry history actions for reversing restrictions, extending durations, intensifying punishment, and escalating users to instance admins
 - Per-user posting restrictions
 - Query archive/delete rules
-- Global admin reports and user management
+- Global admin reports, user management, and instance-wide moderation history
 
 ## Scripts
 
@@ -66,6 +67,8 @@ Useful shortcuts:
 - `npm run sessions:cleanup`: remove expired Better Auth sessions
 
 Authenticated Playwright coverage uses `e2e/global.setup.ts` and `e2e/auth.shared.ts`. When the repo root `.env` provides `test_user`, `test_password`, and `test_email`, the setup will provision or sign in that user automatically before browser tests run.
+
+The Playwright suite also includes a home-feed visibility regression that creates a members-only quarry and query via the browser, then verifies the anonymous `/` feed does not surface that private content.
 
 For the dedicated test guide, see [docs/testing/README.md](docs/testing/README.md).
 

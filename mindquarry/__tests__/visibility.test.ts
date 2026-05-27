@@ -1,10 +1,34 @@
 import { canViewProfile, canViewQuarry, getProfileVisibility, getQuarryVisibility } from '@/lib/visibility'
 
-const executeTakeFirst = jest.fn()
-const whereUser = jest.fn(() => ({ executeTakeFirst }))
-const whereQuarry = jest.fn(() => ({ where: whereUser }))
-const select = jest.fn(() => ({ where: whereQuarry }))
-const selectFrom = jest.fn(() => ({ select }))
+const userExecuteTakeFirst = jest.fn()
+const banExecuteTakeFirst = jest.fn()
+const membershipExecuteTakeFirst = jest.fn()
+
+function createChain(executeTakeFirst: jest.Mock) {
+  const chain: Record<string, jest.Mock> = {
+    select: jest.fn(() => chain),
+    where: jest.fn(() => chain),
+    executeTakeFirst,
+  }
+
+  return chain
+}
+
+const selectFrom = jest.fn((table: string) => {
+  if (table === 'user') {
+    return createChain(userExecuteTakeFirst)
+  }
+
+  if (table === 'bans_and_timeouts') {
+    return createChain(banExecuteTakeFirst)
+  }
+
+  if (table === 'quarry_members') {
+    return createChain(membershipExecuteTakeFirst)
+  }
+
+  throw new Error(`Unexpected table ${table}`)
+})
 
 jest.mock('@/lib/db', () => ({
   db: {
@@ -14,11 +38,13 @@ jest.mock('@/lib/db', () => ({
 
 describe('visibility helpers', () => {
   beforeEach(() => {
-    executeTakeFirst.mockReset()
-    whereUser.mockClear()
-    whereQuarry.mockClear()
-    select.mockClear()
+    userExecuteTakeFirst.mockReset()
+    banExecuteTakeFirst.mockReset()
+    membershipExecuteTakeFirst.mockReset()
     selectFrom.mockClear()
+    userExecuteTakeFirst.mockResolvedValue({ banned: false, banExpires: null })
+    banExecuteTakeFirst.mockResolvedValue(undefined)
+    membershipExecuteTakeFirst.mockResolvedValue(undefined)
   })
 
   it('defaults quarry visibility to public', () => {
@@ -66,7 +92,7 @@ describe('visibility helpers', () => {
   })
 
   it('allows member-only quarries when a membership exists', async () => {
-    executeTakeFirst.mockResolvedValue({ user_id: 'user-1' })
+    membershipExecuteTakeFirst.mockResolvedValue({ user_id: 'user-1' })
 
     await expect(canViewQuarry({ id: 'quarry-1', visibility: 'members' }, 'user-1')).resolves.toEqual({
       allowed: true,
@@ -76,7 +102,7 @@ describe('visibility helpers', () => {
   })
 
   it('denies member-only quarries when no membership exists', async () => {
-    executeTakeFirst.mockResolvedValue(undefined)
+    membershipExecuteTakeFirst.mockResolvedValue(undefined)
 
     await expect(canViewQuarry({ id: 'quarry-1', visibility: 'members' }, 'user-1')).resolves.toEqual({
       allowed: false,

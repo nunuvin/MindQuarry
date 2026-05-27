@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
-import { canModerateQuarry, upsertPostingPolicy } from "@/lib/moderation";
+import { MODERATION_ACTION_BAN, MODERATION_ACTION_REVIEW, MODERATION_ACTION_SILENCE, type ModerationActionType, applyModerationAction, canModerateQuarry, countPurgeableModerationQueueItems } from "@/lib/moderation";
 import { generateUUID, richTextToPlainText } from "@/lib/utils";
 import { escalateReportsToInstance } from "@/lib/reports";
 import { isGlobalAdmin } from "@/lib/admin";
@@ -95,6 +95,18 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
             .orderBy("answers.created_at", "desc")
             .execute(),
     ]);
+
+    const userRestrictionCounts = new Map(await Promise.all(
+        Array.from(new Set([
+            ...pendingQueries.map((query) => query.author_id),
+            ...pendingAnswers.map((answer) => answer.author_id),
+            ...reports.map((report) => report.reported_id),
+        ].filter((userId): userId is string => Boolean(userId))))
+            .map(async (userId) => [
+                userId,
+                await countPurgeableModerationQueueItems({ targetUserId: userId, quarryId: quarry.id }),
+            ] as const),
+    ));
 
     async function dismissReport(formData: FormData) {
         "use server";
@@ -230,33 +242,20 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
         if (!canModerateQuarry(membership?.role, viewerIsGlobalAdmin)) return;
 
         const targetUserId = formData.get("user_id") as string;
-        const preset = formData.get("preset") as string;
-        if (!targetUserId || !preset) return;
+        const actionType = (formData.get("action_type") as string) || MODERATION_ACTION_REVIEW;
+        const durationInput = (formData.get("duration_input") as string) || (actionType === MODERATION_ACTION_BAN ? "7d" : "24h");
+        const purgeQueue = formData.get("purge_queue") === "on";
+        if (!targetUserId || !actionType) return;
 
-        let reviewMode = "none";
-        let canPostQueries = true;
-        let canPostAnswers = true;
-
-        if (preset === "review_all") {
-            reviewMode = "query_and_answer";
-        }
-
-        if (preset === "silence_answers") {
-            canPostAnswers = false;
-        }
-
-        if (preset === "silence_all") {
-            canPostQueries = false;
-            canPostAnswers = false;
-        }
-
-        await upsertPostingPolicy({
+        await applyModerationAction({
             actorUserId: session.user.id,
+            targetUserId,
             quarryId: quarry!.id,
-            userId: targetUserId,
-            reviewMode,
-            canPostQueries,
-            canPostAnswers,
+            actionType: actionType as ModerationActionType,
+            durationInput,
+            reason: `Applied from q/${quarry!.name} moderation queue`,
+            adminNotes: purgeQueue ? "Applied from quarry queue with purge." : "Applied from quarry queue.",
+            purgeQueue,
         });
 
         await db.insertInto("mod_actions").values({
@@ -264,8 +263,8 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
             quarry_id: quarry!.id,
             moderator_id: session.user.id,
             target_type: "user",
-            target_id: targetUserId,
-            action_type: preset,
+            target_id: null,
+            action_type: actionType,
         }).execute();
 
         revalidatePath(`/q/${quarry!.name}/mod/queue`);
@@ -299,7 +298,7 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
                                         <p className="mt-2 text-sm text-muted-foreground">By {pendingQuery.displayUsername || pendingQuery.username || pendingQuery.name}</p>
                                         <div className="mt-4 whitespace-pre-wrap text-sm leading-7 text-muted-foreground">{richTextToPlainText(pendingQuery.body || "")}</div>
                                     </div>
-                                    <div className="rounded-[24px] border border-border/70 bg-card/80 p-4">
+                                    <div className="rounded-3xl border border-border/70 bg-card/80 p-4">
                                         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">Decision</p>
                                         <div className="mt-4 space-y-3">
                                             <form action={approvePending}>
@@ -314,11 +313,18 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
                                             </form>
                                             <form action={applyUserRestriction} className="space-y-3">
                                                 <input type="hidden" name="user_id" value={pendingQuery.author_id || ""} />
-                                                <select name="preset" defaultValue="review_all" className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-sky-500">
-                                                    <option value="review_all">Require review</option>
-                                                    <option value="silence_answers">Silence answers</option>
-                                                    <option value="silence_all">Silence user</option>
+                                                <select name="action_type" defaultValue={MODERATION_ACTION_REVIEW} className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-sky-500">
+                                                    <option value={MODERATION_ACTION_REVIEW}>Require review</option>
+                                                    <option value={MODERATION_ACTION_SILENCE}>Silence user</option>
+                                                    <option value={MODERATION_ACTION_BAN}>Ban user</option>
                                                 </select>
+                                                <select name="duration_input" defaultValue="24h" className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-sky-500">
+                                                    <option value="1h">1 hour</option>
+                                                    <option value="24h">24 hours</option>
+                                                    <option value="7d">7 days</option>
+                                                    <option value="perm">Permanent</option>
+                                                </select>
+                                                <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><input type="checkbox" name="purge_queue" className="h-4 w-4" /> Ban and purge ({userRestrictionCounts.get(pendingQuery.author_id || "")?.totalCount || 0})</label>
                                                 <button type="submit" className="soft-button w-full justify-center rounded-full py-3">Apply restriction</button>
                                             </form>
                                         </div>
@@ -334,7 +340,7 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
                                         <p className="mt-2 text-sm text-muted-foreground">By {pendingAnswer.displayUsername || pendingAnswer.username || pendingAnswer.name}</p>
                                         <div className="mt-4 whitespace-pre-wrap text-sm leading-7 text-muted-foreground">{richTextToPlainText(pendingAnswer.body || "")}</div>
                                     </div>
-                                    <div className="rounded-[24px] border border-border/70 bg-card/80 p-4">
+                                    <div className="rounded-3xl border border-border/70 bg-card/80 p-4">
                                         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">Decision</p>
                                         <div className="mt-4 space-y-3">
                                             <form action={approvePending}>
@@ -349,11 +355,18 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
                                             </form>
                                             <form action={applyUserRestriction} className="space-y-3">
                                                 <input type="hidden" name="user_id" value={pendingAnswer.author_id || ""} />
-                                                <select name="preset" defaultValue="review_all" className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-sky-500">
-                                                    <option value="review_all">Require review</option>
-                                                    <option value="silence_answers">Silence answers</option>
-                                                    <option value="silence_all">Silence user</option>
+                                                <select name="action_type" defaultValue={MODERATION_ACTION_REVIEW} className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-sky-500">
+                                                    <option value={MODERATION_ACTION_REVIEW}>Require review</option>
+                                                    <option value={MODERATION_ACTION_SILENCE}>Silence user</option>
+                                                    <option value={MODERATION_ACTION_BAN}>Ban user</option>
                                                 </select>
+                                                <select name="duration_input" defaultValue="24h" className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-sky-500">
+                                                    <option value="1h">1 hour</option>
+                                                    <option value="24h">24 hours</option>
+                                                    <option value="7d">7 days</option>
+                                                    <option value="perm">Permanent</option>
+                                                </select>
+                                                <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><input type="checkbox" name="purge_queue" className="h-4 w-4" /> Ban and purge ({userRestrictionCounts.get(pendingAnswer.author_id || "")?.totalCount || 0})</label>
                                                 <button type="submit" className="soft-button w-full justify-center rounded-full py-3">Apply restriction</button>
                                             </form>
                                         </div>
@@ -381,7 +394,7 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
                                             {r.target_preview}
                                         </div>
                                     )}
-                                    <div className="mb-4 flex flex-col gap-4 rounded-[24px] border border-red-500/20 bg-red-500/5 p-4 text-sm">
+                                    <div className="mb-4 flex flex-col gap-4 rounded-3xl border border-red-500/20 bg-red-500/5 p-4 text-sm">
                                         {group.map(report => (
                                             <div key={report.id} className="border-b-2 border-black/10 dark:border-white/10 pb-4 last:border-0 last:pb-0">
                                                 <span className="mb-1 block text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Reason from {report.reporter_username || report.reporter_name}</span>
@@ -391,7 +404,7 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
                                     </div>
                                 </div>
 
-                                <div className="rounded-[24px] border border-border/70 bg-muted/20 p-4">
+                                <div className="rounded-3xl border border-border/70 bg-muted/20 p-4">
                                     <div className="mb-4">
                                         <h4 className="mb-1 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Reported User</h4>
                                         <div className="text-lg font-semibold">{r.reported_username || r.reported_name}</div>
@@ -420,11 +433,18 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
                                         </form>
                                         <form action={applyUserRestriction} className="space-y-3">
                                             <input type="hidden" name="user_id" value={r.reported_id || ''} />
-                                            <select name="preset" defaultValue="review_all" className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-sky-500">
-                                                <option value="review_all">Require review</option>
-                                                <option value="silence_answers">Silence answers</option>
-                                                <option value="silence_all">Silence user</option>
+                                            <select name="action_type" defaultValue={MODERATION_ACTION_REVIEW} className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-sky-500">
+                                                <option value={MODERATION_ACTION_REVIEW}>Require review</option>
+                                                <option value={MODERATION_ACTION_SILENCE}>Silence user</option>
+                                                <option value={MODERATION_ACTION_BAN}>Ban user</option>
                                             </select>
+                                            <select name="duration_input" defaultValue="24h" className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-sky-500">
+                                                <option value="1h">1 hour</option>
+                                                <option value="24h">24 hours</option>
+                                                <option value="7d">7 days</option>
+                                                <option value="perm">Permanent</option>
+                                            </select>
+                                            <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><input type="checkbox" name="purge_queue" className="h-4 w-4" /> Ban and purge ({userRestrictionCounts.get(r.reported_id || "")?.totalCount || 0})</label>
                                             <button type="submit" className="soft-button w-full justify-center rounded-full py-3">Apply restriction</button>
                                         </form>
                                     </div>

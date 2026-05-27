@@ -94,7 +94,7 @@ export default function UserMenu({
             </button>
 
             {open && (
-                <div className="soft-panel absolute right-0 top-12 z-50 mt-2 flex w-56 flex-col overflow-hidden">
+                <div className="soft-panel absolute right-0 top-12 z-50 mt-2 flex max-h-[calc(100dvh-6rem)] w-56 flex-col overflow-y-auto overflow-x-hidden">
                     <Link href={profileHref} className="border-b border-border/70 px-4 py-4 transition hover:bg-muted/40">
                         <div className="font-semibold">{username}</div>
                         <div className="text-xs text-muted-foreground">{user.email}</div>

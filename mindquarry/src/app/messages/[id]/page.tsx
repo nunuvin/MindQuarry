@@ -12,6 +12,7 @@ import { deleteMessageBySender, hideMessage } from "@/lib/content";
 import { isGlobalAdmin } from "@/lib/admin";
 import { normalizeMentionContent } from "@/lib/mentions";
 import { deleteConversationForParticipant, resolveValidMessagingUsers, validateMessagingUsername } from "@/lib/messaging";
+import { canSendMessages } from "@/lib/moderation";
 
 type SendMessageResult = {
     ok: boolean;
@@ -127,6 +128,10 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
 
         if (!participant) {
             return { ok: false, error: "You are no longer part of this conversation." };
+        }
+
+        if (!(await canSendMessages(session.user.id))) {
+            return { ok: false, error: "You are currently read-only and cannot send messages." };
         }
 
         if (isRateLimited(session.user.id, "send_message", MindQuarryConfig.MESSAGING.MAX_MESSAGES_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) {

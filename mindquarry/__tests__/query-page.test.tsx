@@ -22,6 +22,7 @@ const authorRolesChain = createChain([
   { user_id: 'user-2', role: 'moderator' },
 ], ['select', 'where'])
 const subscriptionChain = createChain(null, ['select', 'where'])
+const followsChain = createChain([], ['innerJoin', 'select', 'where', 'orderBy'])
 const queryChain = createChain({
   id: 'query-1',
   title: 'How do replies work?',
@@ -65,6 +66,7 @@ jest.mock('@/lib/db', () => ({
         return quarryMemberCalls === 1 ? quarryMembershipChain : authorRolesChain
       }
       if (table === 'query_subscriptions') return subscriptionChain
+      if (table === 'follows') return followsChain
       if (table === 'queries') return queryChain
       if (table === 'answers') return answersChain
       throw new Error(`Unexpected table ${table}`)

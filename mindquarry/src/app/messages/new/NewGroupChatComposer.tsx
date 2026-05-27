@@ -19,10 +19,12 @@ export default function NewGroupChatComposer({
     suggestedUsernames = [],
     createGroupAction,
     validateParticipantUsernameAction,
+    canCreateMessages = true,
 }: {
     suggestedUsernames?: string[];
     createGroupAction: (formData: FormData) => Promise<CreateGroupResult>;
     validateParticipantUsernameAction: (username: string) => Promise<MessagingUsernameValidationResult>;
+    canCreateMessages?: boolean;
 }) {
     const router = useRouter();
     const formRef = useRef<HTMLFormElement | null>(null);
@@ -118,7 +120,9 @@ export default function NewGroupChatComposer({
 
                     {error && <p className="text-sm font-semibold text-red-500">{error}</p>}
 
-                    <button type="submit" disabled={isSubmitting} className="soft-button-primary w-full justify-center rounded-full py-3 disabled:cursor-not-allowed disabled:opacity-60">
+                    {!canCreateMessages && <p className="text-sm font-semibold text-amber-600 dark:text-amber-300">Your account is currently read-only and cannot create new chats.</p>}
+
+                    <button type="submit" disabled={isSubmitting || !canCreateMessages} className="soft-button-primary w-full justify-center rounded-full py-3 disabled:cursor-not-allowed disabled:opacity-60">
                         {isSubmitting ? "Creating..." : "Init Group"}
                     </button>
                 </form>

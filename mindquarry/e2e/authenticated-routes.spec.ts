@@ -1,8 +1,8 @@
-import path from 'path'
-
 import { expect, test } from '@playwright/test'
 
-test.use({ storageState: path.join(process.cwd(), 'playwright', '.auth', 'user.json') })
+import { authStatePaths } from './auth.shared'
+
+test.use({ storageState: authStatePaths.admin })
 
 test('authenticated users can open settings', async ({ page }) => {
   await page.goto('/settings')
@@ -32,8 +32,12 @@ test('authenticated users can open messages', async ({ page }) => {
   await expect(page).not.toHaveURL(/\/login$/)
 })
 
-test('non-admin authenticated users see the admin access guard', async ({ page }) => {
-  await page.goto('/admin')
+test.describe('outsider auth guard', () => {
+  test.use({ storageState: authStatePaths.outsider })
 
-  await expect(page.getByRole('heading', { name: 'Access denied' })).toBeVisible()
+  test('non-admin authenticated users see the admin access guard', async ({ page }) => {
+    await page.goto('/admin')
+
+    await expect(page.getByRole('heading', { name: 'Access denied' })).toBeVisible()
+  })
 })

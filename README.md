@@ -16,8 +16,8 @@ MindQuarry is built around topical communities and discussion threads:
 - Profiles and communities support visibility controls, so some content is public, some is authenticated-only, and some is membership-scoped.
 - Messaging supports inbox, group conversations, read state, streaming updates, soft-deleted message tombstones, and admin moderation.
 - Group chats support custom names, participant add or remove flows, per-user chat deletion or leave behavior, and privacy-aware username validation.
-- Quarry admins and moderators can work pending-review queues, hide content, review moderation history, and apply per-user posting restrictions.
-- Instance admins can manage users, search across admin-only content, issue temporary passwords that force a password change on next login, and navigate directly into quarry moderation flows.
+- Quarry admins and moderators can work pending-review queues, hide content, review moderation history, reverse or extend restrictions, intensify punishments, escalate users to instance admins, and apply per-user posting restrictions.
+- Instance admins can manage users, search across admin-only content, issue temporary passwords that force a password change on next login, review instance-wide moderation history, and navigate directly into quarry moderation flows.
 
 ## Current Feature Set
 
@@ -40,7 +40,7 @@ The product already includes:
 - Quarry moderation roles for admins and moderators.
 - Quarry and instance posting policies, including forced review and posting restrictions.
 - Pending review for new content, hidden-content recovery, archive flows, and role-aware query deletion rules.
-- Instance admin surfaces for user management, reports, and global moderation.
+- Instance admin surfaces for user management, reports, moderation history, and global moderation.
 - Shared shell behaviors such as the collapsible sidebar, theme toggle, cookie notice, and user menu.
 
 Still partial or intentionally pending:
@@ -135,6 +135,8 @@ npm run verify
 For the dedicated testing guide, see [mindquarry/docs/testing/README.md](mindquarry/docs/testing/README.md).
 
 For authenticated browser coverage, Playwright now bootstraps a seeded account from repo-root `.env` keys named `test_user`, `test_password`, and `test_email`. The global setup will create that account through Better Auth if it is missing locally, then store session state under `mindquarry/playwright/.auth/`.
+
+The browser suite now includes a privacy regression that creates a members-only quarry and query through the UI, then verifies that the anonymous home feed does not leak that content.
 
 ## More Documentation
 

@@ -35,11 +35,14 @@ const teamMembersChain = createChain([
   },
 ], ['leftJoin', 'select', 'where', 'orderBy'])
 const postingPoliciesChain = createChain([], ['leftJoin', 'select', 'where', 'orderBy'])
+const activeRestrictionsChain = createChain([], ['leftJoin', 'select', 'where', 'orderBy'])
 const getAvailableTagsForQuarry = jest.fn()
 const isGlobalAdmin = jest.fn()
+const listPostingPolicies = jest.fn()
 const selectFrom = jest.fn()
 
 postingPoliciesChain.execute = jest.fn().mockResolvedValue([])
+activeRestrictionsChain.execute = jest.fn().mockResolvedValue([])
 teamMembersChain.execute = jest.fn().mockResolvedValue([
   {
     user_id: 'user-1',
@@ -72,9 +75,17 @@ jest.mock('@/lib/admin', () => ({
   isGlobalAdmin: (...args: unknown[]) => isGlobalAdmin(...args),
 }))
 
+jest.mock('@/lib/moderation', () => ({
+  ...jest.requireActual('@/lib/moderation'),
+  listPostingPolicies: (...args: unknown[]) => listPostingPolicies(...args),
+  upsertPostingPolicy: jest.fn(),
+}))
+
 beforeEach(() => {
   isGlobalAdmin.mockReset()
   isGlobalAdmin.mockResolvedValue(false)
+  listPostingPolicies.mockReset()
+  listPostingPolicies.mockResolvedValue([])
   membershipChain.executeTakeFirst.mockResolvedValue({ role: 'admin' })
   selectFrom.mockReset()
   selectFrom.mockImplementation((table: string) => {
@@ -83,6 +94,7 @@ beforeEach(() => {
         const quarryMemberCalls = selectFrom.mock.calls.filter(([calledTable]) => calledTable === 'quarry_members').length
         return quarryMemberCalls === 1 ? teamMembersChain : membershipChain
       }
+      if (table === 'bans_and_timeouts') return activeRestrictionsChain
       if (table === 'posting_policies') return postingPoliciesChain
       throw new Error(`Unexpected table ${table}`)
   })

@@ -89,6 +89,7 @@ Use Playwright for:
 - route-to-route interactions
 - browser-only behavior that depends on the real app runtime
 - authenticated route smoke once the seeded local test account is available
+- privacy regressions where the test should create real quarries, posts, or memberships before asserting what anonymous users can and cannot see
 
 ## Useful Playwright Commands
 
@@ -117,4 +118,5 @@ npx playwright show-trace path/to/trace.zip
 - The local signup page can enforce stronger UI-only password rules than the API bootstrap path. For browser auth coverage, prefer the seeded `.env` account instead of relying on manual signup steps.
 - Playwright may print a Next.js warning if the surrounding shell exports a non-standard `NODE_ENV`. That warning is environmental and does not by itself mean the suite failed.
 - If you extend messaging, mentions, notifications, or admin features, add Jest coverage for the interaction and permission logic first, then add Playwright smoke coverage for the route entry points that expose the same browser behavior.
+- For visibility bugs such as feed leaks, prefer Playwright tests that create their own members-only quarry and query before checking the anonymous feed. That catches aggregation regressions better than relying on pre-existing local seed data.
 - `npm run verify` is the preferred pre-merge check because it catches build issues that Jest alone will miss.

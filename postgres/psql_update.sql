@@ -76,6 +76,16 @@ ALTER TABLE mq_public.quarries
     ADD COLUMN IF NOT EXISTS allow_user_tags BOOLEAN DEFAULT false,
     ADD COLUMN IF NOT EXISTS content_review_mode VARCHAR(50) DEFAULT 'none';
 
+ALTER TABLE mq_public.bans_and_timeouts
+    ADD COLUMN IF NOT EXISTS action_type VARCHAR(50) DEFAULT 'ban',
+    ADD COLUMN IF NOT EXISTS review_mode VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS can_post_queries BOOLEAN,
+    ADD COLUMN IF NOT EXISTS can_post_answers BOOLEAN,
+    ADD COLUMN IF NOT EXISTS applies_to_messaging BOOLEAN DEFAULT false,
+    ADD COLUMN IF NOT EXISTS duration_input VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS lifted_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS lifted_by_id VARCHAR(255) REFERENCES mqauth."user"(id) ON DELETE SET NULL;
+
 ALTER TABLE mq_public.queries
     ADD COLUMN IF NOT EXISTS hidden_by_id VARCHAR(255) REFERENCES mqauth."user"(id) ON DELETE SET NULL,
     ADD COLUMN IF NOT EXISTS validation_status VARCHAR(50) DEFAULT 'approved',
@@ -171,6 +181,7 @@ CREATE INDEX IF NOT EXISTS idx_query_subscriptions_user_id ON mq_public.query_su
 CREATE INDEX IF NOT EXISTS idx_query_view_sessions_last_viewed_at ON mq_public.query_view_sessions(last_viewed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_query_tags_tag_id ON mq_public.query_tags(tag_id);
 CREATE INDEX IF NOT EXISTS idx_posting_policies_lookup ON mq_public.posting_policies(quarry_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_bans_and_timeouts_active_lookup ON mq_public.bans_and_timeouts(user_id, quarry_id, status, action_type, timeout_until DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_posting_policies_instance_default_unique ON mq_public.posting_policies((1)) WHERE quarry_id IS NULL AND user_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_posting_policies_quarry_default_unique ON mq_public.posting_policies(quarry_id) WHERE quarry_id IS NOT NULL AND user_id IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_posting_policies_instance_user_unique ON mq_public.posting_policies(user_id) WHERE quarry_id IS NULL AND user_id IS NOT NULL;

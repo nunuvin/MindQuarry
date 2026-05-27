@@ -7,7 +7,20 @@ import { revalidatePath } from "next/cache";
 import { addQuarryTags, getAvailableTagsForQuarry } from "@/lib/tags";
 import { isRateLimited } from "@/lib/rateLimit";
 import { MindQuarryConfig } from "@/lib/config";
-import { canAdministerQuarry, listPostingPolicies, upsertPostingPolicy } from "@/lib/moderation";
+import {
+    MODERATION_ACTION_BAN,
+    MODERATION_ACTION_REVIEW,
+    MODERATION_ACTION_SILENCE,
+    MODERATION_DURATION_PRESETS,
+    type ModerationActionType,
+    applyModerationAction,
+    describeModerationAction,
+    formatModerationDurationLabel,
+    liftModerationAction,
+    canAdministerQuarry,
+    listPostingPolicies,
+    upsertPostingPolicy,
+} from "@/lib/moderation";
 import { isGlobalAdmin } from "@/lib/admin";
 
 type SettingsTab = "settings" | "team" | "moderation" | "bans";
@@ -41,7 +54,7 @@ export default async function QuarrySettingsPage({
     const availableTags = await getAvailableTagsForQuarry(quarry.id, quarry.name || resolvedParams.name);
     const globalTags = availableTags.filter((tag) => tag.quarry_id === null);
     const quarryTags = availableTags.filter((tag) => tag.quarry_id === quarry.id);
-    const [quarryPolicies, teamMembers] = await Promise.all([
+    const [quarryPolicies, teamMembers, activeRestrictions] = await Promise.all([
         listPostingPolicies({ quarryId: quarry.id }),
         db.selectFrom("quarry_members")
             .leftJoin("user", "user.id", "quarry_members.user_id")
@@ -55,6 +68,31 @@ export default async function QuarrySettingsPage({
             .where("quarry_members.quarry_id", "=", quarry.id)
             .orderBy("quarry_members.role", "asc")
             .orderBy("user.username", "asc")
+            .execute(),
+        db.selectFrom("bans_and_timeouts")
+            .leftJoin("user", "user.id", "bans_and_timeouts.user_id")
+            .select([
+                "bans_and_timeouts.id",
+                "bans_and_timeouts.user_id",
+                "bans_and_timeouts.reason",
+                "bans_and_timeouts.admin_notes",
+                "bans_and_timeouts.action_type",
+                "bans_and_timeouts.review_mode",
+                "bans_and_timeouts.duration_input",
+                "bans_and_timeouts.timeout_until",
+                "bans_and_timeouts.created_at",
+                "user.name",
+                "user.displayUsername",
+                "user.username",
+            ])
+            .where("bans_and_timeouts.quarry_id", "=", quarry.id)
+            .where("bans_and_timeouts.status", "=", "active")
+            .where("bans_and_timeouts.lifted_at", "is", null)
+            .where((eb) => eb.or([
+                eb("bans_and_timeouts.timeout_until", "is", null),
+                eb("bans_and_timeouts.timeout_until", ">", new Date()),
+            ]))
+            .orderBy("bans_and_timeouts.created_at", "desc")
             .execute(),
     ]);
 
@@ -74,10 +112,16 @@ export default async function QuarrySettingsPage({
             return { tone: "sky", message: "Team role updated." };
         case "policy-saved":
             return { tone: "sky", message: "Posting policy saved." };
+        case "restriction-saved":
+            return { tone: "sky", message: "Scoped moderation action saved." };
+        case "restriction-lifted":
+            return { tone: "sky", message: "Scoped moderation action lifted." };
         case "user-not-found":
             return { tone: "red", message: "That username was not found." };
         case "missing-username":
             return { tone: "red", message: "Enter a username before submitting." };
+        case "invalid-duration":
+            return { tone: "red", message: "That moderation duration was not valid." };
         default:
             return null;
         }
@@ -205,6 +249,81 @@ export default async function QuarrySettingsPage({
         revalidatePath(`/q/${quarry!.name}/settings`);
         revalidatePath(`/q/${quarry!.name}/submit`);
         redirect(`/q/${quarry!.name}/settings?tab=bans&status=policy-saved`);
+    }
+
+    async function saveQuarryRestriction(formData: FormData) {
+        "use server";
+        const rawHeaders = await headers();
+        const session = await auth.api.getSession({ headers: rawHeaders });
+        if (!session?.user) return;
+        const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
+
+        const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
+        if (!canAdministerQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+
+        const username = ((formData.get("username") as string) || "").trim();
+        if (!username) {
+            redirect(`/q/${quarry!.name}/settings?tab=bans&status=missing-username`);
+        }
+
+        const targetUser = await db.selectFrom("user")
+            .select(["id", "username"])
+            .where("username", "=", username)
+            .executeTakeFirst();
+        if (!targetUser?.id) {
+            redirect(`/q/${quarry!.name}/settings?tab=bans&status=user-not-found`);
+        }
+
+        const actionType = ((formData.get("action_type") as string) || MODERATION_ACTION_BAN) as ModerationActionType;
+        const durationPreset = (formData.get("duration_preset") as string) || "24h";
+        const customDuration = ((formData.get("custom_duration") as string) || "").trim();
+        const durationInput = durationPreset === "custom" ? customDuration : durationPreset;
+
+        const result = await applyModerationAction({
+            actorUserId: session.user.id,
+            targetUserId: targetUser.id,
+            quarryId: quarry!.id,
+            actionType,
+            durationInput,
+            reason: ((formData.get("reason") as string) || "").trim(),
+            adminNotes: ((formData.get("admin_notes") as string) || "").trim(),
+            purgeQueue: formData.get("purge_queue") === "on",
+        });
+
+        if (!result.ok) {
+            redirect(`/q/${quarry!.name}/settings?tab=bans&status=invalid-duration`);
+        }
+
+        revalidatePath(`/q/${quarry!.name}/settings`);
+        revalidatePath(`/q/${quarry!.name}/mod/queue`);
+        revalidatePath(`/q/${quarry!.name}/mod/history`);
+        redirect(`/q/${quarry!.name}/settings?tab=bans&status=restriction-saved`);
+    }
+
+    async function liftQuarryRestriction(formData: FormData) {
+        "use server";
+        const rawHeaders = await headers();
+        const session = await auth.api.getSession({ headers: rawHeaders });
+        if (!session?.user) return;
+        const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
+
+        const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
+        if (!canAdministerQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+
+        const actionId = (formData.get("action_id") as string) || "";
+        if (!actionId) {
+            return;
+        }
+
+        await liftModerationAction({
+            actorUserId: session.user.id,
+            actionId,
+        });
+
+        revalidatePath(`/q/${quarry!.name}/settings`);
+        revalidatePath(`/q/${quarry!.name}/mod/queue`);
+        revalidatePath(`/q/${quarry!.name}/mod/history`);
+        redirect(`/q/${quarry!.name}/settings?tab=bans&status=restriction-lifted`);
     }
 
     return (
@@ -374,32 +493,84 @@ export default async function QuarrySettingsPage({
                 )}
 
                 {activeTab === "bans" && (
-                    <div className="mt-8 grid gap-8 lg:grid-cols-[0.95fr_1.05fr]">
-                        <div className="rounded-3xl border border-border/70 p-5">
-                            <h2 className="mb-4 text-lg font-semibold">Posting Policy</h2>
-                            <form action={saveQuarryPolicy} className="space-y-4">
-                                <input name="username" list="team-username-suggestions" placeholder="Exact username or leave blank for quarry default" className="w-full rounded-2xl border border-border bg-card px-4 py-3 outline-none focus:ring-2 focus:ring-sky-500" />
-                                <select name="review_mode" defaultValue={quarry.content_review_mode || "none"} className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-foreground outline-none focus:ring-2 focus:ring-sky-500">
-                                    <option value="none">No review</option>
-                                    <option value="query">Review queries</option>
-                                    <option value="query_and_answer">Review queries and answers</option>
-                                </select>
-                                <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" name="can_post_queries" defaultChecked className="h-4 w-4" /> Allow queries</label>
-                                <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" name="can_post_answers" defaultChecked className="h-4 w-4" /> Allow answers</label>
-                                <button type="submit" className="soft-button-primary rounded-full px-5 py-3">Save Posting Policy</button>
-                            </form>
+                    <div className="mt-8 space-y-8">
+                        <div className="grid gap-8 lg:grid-cols-[1fr_1fr]">
+                            <div className="rounded-3xl border border-border/70 p-5">
+                                <h2 className="mb-4 text-lg font-semibold">Scoped user actions</h2>
+                                <form action={saveQuarryRestriction} className="space-y-4">
+                                    <input name="username" list="team-username-suggestions" placeholder="Exact username" className="w-full rounded-2xl border border-border bg-card px-4 py-3 outline-none focus:ring-2 focus:ring-sky-500" />
+                                    <select name="action_type" defaultValue={MODERATION_ACTION_BAN} className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-foreground outline-none focus:ring-2 focus:ring-sky-500">
+                                        <option value={MODERATION_ACTION_BAN}>Ban from this quarry</option>
+                                        <option value={MODERATION_ACTION_SILENCE}>Silence in this quarry</option>
+                                        <option value={MODERATION_ACTION_REVIEW}>Require review in this quarry</option>
+                                    </select>
+                                    <div className="grid gap-4 md:grid-cols-2">
+                                        <select name="duration_preset" defaultValue="24h" className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-foreground outline-none focus:ring-2 focus:ring-sky-500">
+                                            {MODERATION_DURATION_PRESETS.map((preset) => (
+                                                <option key={preset.value} value={preset.value}>{preset.label}</option>
+                                            ))}
+                                            <option value="custom">Custom duration</option>
+                                        </select>
+                                        <input name="custom_duration" placeholder="Custom: 90m, 12h, 3w, 6mo" className="w-full rounded-2xl border border-border bg-card px-4 py-3 outline-none focus:ring-2 focus:ring-sky-500" />
+                                    </div>
+                                    <input name="reason" placeholder="Reason" className="w-full rounded-2xl border border-border bg-card px-4 py-3 outline-none focus:ring-2 focus:ring-sky-500" />
+                                    <textarea name="admin_notes" rows={3} placeholder="Internal notes" className="w-full rounded-3xl border border-border bg-card px-4 py-3 outline-none focus:ring-2 focus:ring-sky-500"></textarea>
+                                    <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" name="purge_queue" className="h-4 w-4" /> Ban and purge still-open queue items by this user</label>
+                                    <button type="submit" className="soft-button-primary rounded-full px-5 py-3">Apply Action</button>
+                                </form>
+                            </div>
+
+                            <div className="rounded-3xl border border-border/70 p-5">
+                                <h2 className="mb-4 text-lg font-semibold">Active quarry restrictions</h2>
+                                <div className="space-y-3 text-sm">
+                                    {activeRestrictions.length === 0 && <p className="text-muted-foreground">No active quarry restrictions.</p>}
+                                    {activeRestrictions.map((restriction) => (
+                                        <div key={restriction.id} className="rounded-2xl border border-border/70 px-4 py-3">
+                                            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                                <div>
+                                                    <div className="font-semibold">{restriction.username || restriction.displayUsername || restriction.name || restriction.user_id}</div>
+                                                    <div className="mt-1 text-muted-foreground">{describeModerationAction(restriction.action_type)} · {formatModerationDurationLabel(restriction.duration_input, restriction.timeout_until)}</div>
+                                                    {restriction.reason && <div className="mt-1 text-muted-foreground">Reason: {restriction.reason}</div>}
+                                                    {restriction.admin_notes && <div className="mt-1 text-muted-foreground">Notes: {restriction.admin_notes}</div>}
+                                                </div>
+                                                <form action={liftQuarryRestriction}>
+                                                    <input type="hidden" name="action_id" value={restriction.id} />
+                                                    <button type="submit" className="rounded-full border border-red-500/40 px-4 py-2 text-sm font-semibold text-red-500 hover:bg-red-500 hover:text-white">{restriction.action_type === MODERATION_ACTION_BAN ? "Unban" : "Undo"}</button>
+                                                </form>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
                         </div>
 
-                        <div className="rounded-3xl border border-border/70 p-5">
-                            <h2 className="mb-4 text-lg font-semibold">Current Policies</h2>
-                            <div className="space-y-3 text-sm">
-                                {quarryPolicies.length === 0 && <p className="text-muted-foreground">No quarry-specific policies yet.</p>}
-                                {quarryPolicies.map((policy) => (
-                                    <div key={policy.id} className="rounded-2xl border border-border/70 px-4 py-3">
-                                        <div className="font-semibold">{policy.username || policy.displayUsername || policy.name || "Quarry default"}</div>
-                                        <div className="mt-1 text-muted-foreground">Review: {policy.review_mode || "none"} · Queries: {policy.can_post_queries ? "allowed" : "blocked"} · Answers: {policy.can_post_answers ? "allowed" : "blocked"}</div>
-                                    </div>
-                                ))}
+                        <div className="grid gap-8 lg:grid-cols-[0.95fr_1.05fr]">
+                            <div className="rounded-3xl border border-border/70 p-5">
+                                <h2 className="mb-4 text-lg font-semibold">Posting Policy</h2>
+                                <form action={saveQuarryPolicy} className="space-y-4">
+                                    <input name="username" list="team-username-suggestions" placeholder="Exact username or leave blank for quarry default" className="w-full rounded-2xl border border-border bg-card px-4 py-3 outline-none focus:ring-2 focus:ring-sky-500" />
+                                    <select name="review_mode" defaultValue={quarry.content_review_mode || "none"} className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-foreground outline-none focus:ring-2 focus:ring-sky-500">
+                                        <option value="none">No review</option>
+                                        <option value="query">Review queries</option>
+                                        <option value="query_and_answer">Review queries and answers</option>
+                                    </select>
+                                    <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" name="can_post_queries" defaultChecked className="h-4 w-4" /> Allow queries</label>
+                                    <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" name="can_post_answers" defaultChecked className="h-4 w-4" /> Allow answers</label>
+                                    <button type="submit" className="soft-button-primary rounded-full px-5 py-3">Save Posting Policy</button>
+                                </form>
+                            </div>
+
+                            <div className="rounded-3xl border border-border/70 p-5">
+                                <h2 className="mb-4 text-lg font-semibold">Current Policies</h2>
+                                <div className="space-y-3 text-sm">
+                                    {quarryPolicies.length === 0 && <p className="text-muted-foreground">No quarry-specific policies yet.</p>}
+                                    {quarryPolicies.map((policy) => (
+                                        <div key={policy.id} className="rounded-2xl border border-border/70 px-4 py-3">
+                                            <div className="font-semibold">{policy.username || policy.displayUsername || policy.name || "Quarry default"}</div>
+                                            <div className="mt-1 text-muted-foreground">Review: {policy.review_mode || "none"} · Queries: {policy.can_post_queries ? "allowed" : "blocked"} · Answers: {policy.can_post_answers ? "allowed" : "blocked"}</div>
+                                        </div>
+                                    ))}
+                                </div>
                             </div>
                         </div>
                     </div>

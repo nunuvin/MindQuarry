@@ -82,17 +82,17 @@ export default async function NewQuarryPage() {
                 <h1 className="font-display mb-6 border-b border-border/70 pb-3 text-3xl font-semibold tracking-tight">Create a New Quarry</h1>
                 <form action={createQuarry} className="space-y-6">
                     <div>
-                        <label className="mb-2 block text-sm font-semibold">Quarry Name</label>
-                        <input name="name" required pattern="[a-zA-Z0-9_-]+" title="No spaces allowed" className="w-full rounded-2xl border border-border px-4 py-3 outline-none focus:ring-2 focus:ring-sky-500" placeholder="e.g. javascript" />
+                        <label htmlFor="new-quarry-name" className="mb-2 block text-sm font-semibold">Quarry Name</label>
+                        <input id="new-quarry-name" name="name" required pattern="[a-zA-Z0-9_-]+" title="No spaces allowed" className="w-full rounded-2xl border border-border px-4 py-3 outline-none focus:ring-2 focus:ring-sky-500" placeholder="e.g. javascript" />
                         <p className="text-xs text-muted-foreground mt-1">No spaces. Will be accessed via /q/name</p>
                     </div>
                     <div>
-                        <label className="mb-2 block text-sm font-semibold">Description</label>
-                        <textarea name="description" rows={4} className="w-full rounded-3xl border border-border px-4 py-3 outline-none focus:ring-2 focus:ring-sky-500" placeholder="What is this community about?"></textarea>
+                        <label htmlFor="new-quarry-description" className="mb-2 block text-sm font-semibold">Description</label>
+                        <textarea id="new-quarry-description" name="description" rows={4} className="w-full rounded-3xl border border-border px-4 py-3 outline-none focus:ring-2 focus:ring-sky-500" placeholder="What is this community about?"></textarea>
                     </div>
                     <div>
-                        <label className="mb-2 block text-sm font-semibold">Visibility</label>
-                        <select name="visibility" defaultValue="public" className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-foreground outline-none focus:ring-2 focus:ring-sky-500">
+                        <label htmlFor="new-quarry-visibility" className="mb-2 block text-sm font-semibold">Visibility</label>
+                        <select id="new-quarry-visibility" name="visibility" defaultValue="public" className="w-full rounded-2xl border border-border bg-card px-4 py-3 text-foreground outline-none focus:ring-2 focus:ring-sky-500">
                             <option value="public">Public</option>
                             <option value="authenticated">Signed-in users only</option>
                             <option value="members">Members only</option>

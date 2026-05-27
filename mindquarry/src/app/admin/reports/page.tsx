@@ -7,6 +7,7 @@ import { isGlobalAdmin } from "@/lib/admin";
 import { isRateLimited } from "@/lib/rateLimit";
 import { MindQuarryConfig } from "@/lib/config";
 import { SecurityRateLimits } from "@/lib/security";
+import { MODERATION_ACTION_BAN, MODERATION_ACTION_SILENCE, type ModerationActionType, applyModerationAction, countPurgeableModerationQueueItems } from "@/lib/moderation";
 
 export default async function AdminReportsPage() {
     const rawHeaders = await headers();
@@ -50,6 +51,11 @@ export default async function AdminReportsPage() {
         .orderBy("created_at", "desc")
         .execute();
 
+    const purgeCountsByUserId = new Map(await Promise.all(
+        Array.from(new Set(reports.map((report) => report.reported_id).filter((value): value is string => Boolean(value))))
+            .map(async (userId) => [userId, await countPurgeableModerationQueueItems({ targetUserId: userId })] as const),
+    ));
+
     async function dismissReport(formData: FormData) {
         "use server";
         const rawHeaders = await headers();
@@ -63,6 +69,43 @@ export default async function AdminReportsPage() {
         const id = formData.get("id") as string;
         await db.updateTable("user_reports").set({ status: "dismissed" }).where("id", "=", id).execute();
         revalidatePath("/admin/reports");
+    }
+
+    async function applyReportModeration(formData: FormData) {
+        "use server";
+        const rawHeaders = await headers();
+        const session = await auth.api.getSession({ headers: rawHeaders });
+        if (!session?.user || !(await isGlobalAdmin(session.user.id))) return;
+        if (isRateLimited(session.user.id, "admin_apply_report_moderation", SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
+
+        const reportId = (formData.get("id") as string) || "";
+        const targetUserId = (formData.get("reported_id") as string) || "";
+        const actionType = ((formData.get("action_type") as string) || MODERATION_ACTION_BAN) as ModerationActionType;
+        const durationInput = (formData.get("duration_input") as string) || (actionType === MODERATION_ACTION_SILENCE ? "24h" : "7d");
+        const purgeQueue = formData.get("purge_queue") === "on";
+
+        if (!reportId || !targetUserId) {
+            return;
+        }
+
+        await db.updateTable("user_reports")
+            .set({ status: "actioned" })
+            .where("id", "=", reportId)
+            .execute();
+
+        await applyModerationAction({
+            actorUserId: session.user.id,
+            targetUserId,
+            actionType,
+            durationInput,
+            reason: "Escalated instance moderation action",
+            adminNotes: purgeQueue ? "Applied from reports queue with purge." : "Applied from reports queue.",
+            purgeQueue,
+        });
+
+        revalidatePath("/admin/reports");
+        revalidatePath("/admin/users");
+        revalidatePath("/admin/history");
     }
 
     return (
@@ -122,32 +165,32 @@ export default async function AdminReportsPage() {
                                     Dismiss
                                 </button>
                             </form>
-                            <form action={async (formData) => {
-                                "use server";
-                                const rawHeaders = await headers();
-                                const session = await auth.api.getSession({ headers: rawHeaders });
-                                if (!session?.user || !(await isGlobalAdmin(session.user.id))) return;
-                                if (isRateLimited(session.user.id, "admin_ban_report_target", SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
-
-                                const id = formData.get("id") as string;
-                                const reported_id = formData.get("reported_id") as string;
-
-                                await db.updateTable("user_reports").set({ status: "actioned" }).where("id", "=", id).execute();
-                                const { generateUUID } = await import("@/lib/utils");
-                                await db.insertInto("bans_and_timeouts").values({
-                                    id: generateUUID(),
-                                    user_id: reported_id,
-                                    issued_by_id: session.user.id,
-                                    reason: "Platform Violations",
-                                    status: "active"
-                                }).execute();
-
-                                revalidatePath("/admin/reports");
-                            }}>
+                            <form action={applyReportModeration}>
                                 <input type="hidden" name="id" value={r.id} />
                                 <input type="hidden" name="reported_id" value={r.reported_id!} />
+                                <input type="hidden" name="action_type" value={MODERATION_ACTION_SILENCE} />
+                                <input type="hidden" name="duration_input" value="24h" />
+                                <button type="submit" className="inline-flex h-10 items-center justify-center rounded-full border border-amber-500/50 px-4 text-sm font-semibold text-amber-600 transition hover:bg-amber-500 hover:text-white cursor-pointer">
+                                    Silence 24h
+                                </button>
+                            </form>
+                            <form action={applyReportModeration}>
+                                <input type="hidden" name="id" value={r.id} />
+                                <input type="hidden" name="reported_id" value={r.reported_id!} />
+                                <input type="hidden" name="action_type" value={MODERATION_ACTION_BAN} />
+                                <input type="hidden" name="duration_input" value="7d" />
                                 <button type="submit" className="inline-flex h-10 items-center justify-center rounded-full border border-red-500/50 px-4 text-sm font-semibold text-red-600 transition hover:bg-red-500 hover:text-white cursor-pointer">
-                                    Action (Ban)
+                                    Ban 7d
+                                </button>
+                            </form>
+                            <form action={applyReportModeration}>
+                                <input type="hidden" name="id" value={r.id} />
+                                <input type="hidden" name="reported_id" value={r.reported_id!} />
+                                <input type="hidden" name="action_type" value={MODERATION_ACTION_BAN} />
+                                <input type="hidden" name="duration_input" value="perm" />
+                                <input type="hidden" name="purge_queue" value="on" />
+                                <button type="submit" className="inline-flex h-10 items-center justify-center rounded-full border border-red-600/60 px-4 text-sm font-semibold text-red-700 transition hover:bg-red-600 hover:text-white dark:text-red-300 cursor-pointer">
+                                    Ban and Purge ({purgeCountsByUserId.get(r.reported_id || "")?.totalCount || 0})
                                 </button>
                             </form>
                         </div>

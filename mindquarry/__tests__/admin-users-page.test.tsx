@@ -24,6 +24,7 @@ const globalAdminsChain = createChain([
   { user_id: 'user-1', username: 'root', displayUsername: 'Root', name: 'Root User' },
 ])
 const firstAdminChain = createChain({ id: 'user-1', username: 'root', displayUsername: 'Root', name: 'Root User' }, ['select', 'where'])
+const activeRestrictionsChain = createChain([], ['leftJoin', 'select', 'where', 'orderBy'])
 
 jest.mock('@/lib/auth', () => ({
   auth: {
@@ -42,6 +43,7 @@ jest.mock('@/lib/settings', () => ({
 }))
 
 jest.mock('@/lib/moderation', () => ({
+  ...jest.requireActual('@/lib/moderation'),
   listPostingPolicies: (...args: unknown[]) => listPostingPolicies(...args),
   upsertPostingPolicy: jest.fn(),
 }))
@@ -51,6 +53,7 @@ jest.mock('@/lib/db', () => ({
     selectFrom: jest.fn((table: string) => {
       if (table === 'global_admins') return globalAdminsChain
       if (table === 'user') return firstAdminChain
+      if (table === 'bans_and_timeouts') return activeRestrictionsChain
       throw new Error(`Unexpected table ${table}`)
     }),
   },
@@ -78,11 +81,11 @@ describe('Admin users page', () => {
     getSiteSettings.mockResolvedValue({ first_admin_user_id: 'user-1' })
     listPostingPolicies.mockResolvedValue([])
 
-    const Component = await AdminUsersPage()
+    const Component = await AdminUsersPage({})
     render(Component)
 
     expect(screen.getByText('Reset User Password')).toBeInTheDocument()
     expect(screen.getByText('Temporary password length')).toBeInTheDocument()
-    expect(screen.getByText('Founder / First Admin')).toBeInTheDocument()
+    expect(screen.getByText('Founder')).toBeInTheDocument()
   })
 })

@@ -5,7 +5,7 @@ import { generateUUID, richTextToPlainText } from "./utils";
 type CreateUserReportInput = {
     quarryId?: string | null;
     targetType: string;
-    targetId: string;
+    targetId?: string | null;
     conversationId?: string | null;
     reporterId: string;
     reportedId?: string | null;
@@ -36,7 +36,7 @@ export async function createUserReport(input: CreateUserReportInput) {
         id: generateUUID(),
         quarry_id: input.quarryId ?? null,
         target_type: input.targetType,
-        target_id: input.targetId,
+        target_id: input.targetId ?? null,
         conversation_id: input.conversationId ?? null,
         reporter_id: input.reporterId,
         reported_id: input.reportedId ?? null,
@@ -100,5 +100,38 @@ export async function escalateReportsToInstance({
         href: "/admin/reports",
         type: "report_escalated",
         sourceId: targetId,
+    });
+}
+
+export async function escalateModeratedUserToInstance(options: {
+    quarryId: string;
+    quarryName: string;
+    targetUserId: string;
+    actorUserId: string;
+    reason: string;
+}) {
+    const targetUser = await db.selectFrom("user")
+        .select(["id", "displayUsername", "username", "name"])
+        .where("id", "=", options.targetUserId)
+        .executeTakeFirst();
+
+    await createUserReport({
+        quarryId: null,
+        targetType: "user",
+        reporterId: options.actorUserId,
+        reportedId: options.targetUserId,
+        reason: options.reason,
+        targetPreview: targetUser
+            ? `${targetUser.displayUsername || targetUser.username || targetUser.name || targetUser.id} escalated from q/${options.quarryName}`
+            : `User ${options.targetUserId} escalated from q/${options.quarryName}`,
+    });
+
+    await notifyGlobalAdmins({
+        actorUserId: options.actorUserId,
+        title: `User escalation from q/${options.quarryName}`,
+        body: options.reason,
+        href: "/admin/reports",
+        type: "report_escalated",
+        sourceId: options.targetUserId,
     });
 }

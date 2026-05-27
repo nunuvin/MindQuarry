@@ -17,12 +17,44 @@ export async function GET(req: NextRequest) {
 
     const stream = new ReadableStream({
         start(controller) {
+            let closed = false;
+
+            const safeEnqueue = (payload: string) => {
+                if (closed) {
+                    return;
+                }
+
+                try {
+                    controller.enqueue(payload);
+                } catch {
+                    closed = true;
+                }
+            };
+
+            const closeStream = () => {
+                if (closed) {
+                    return;
+                }
+
+                closed = true;
+
+                try {
+                    controller.close();
+                } catch {
+                    // The stream may already be closed by the runtime.
+                }
+            };
+
             const emitCount = async () => {
+                if (closed) {
+                    return;
+                }
+
                 try {
                     const count = await getUnreadNotificationCount(session.user.id);
-                    controller.enqueue(`data: ${JSON.stringify({ type: "notifications_updated", count })}\n\n`);
+                    safeEnqueue(`data: ${JSON.stringify({ type: "notifications_updated", count })}\n\n`);
                 } catch {
-                    controller.enqueue(`data: ${JSON.stringify({ type: "notifications_updated", count: 0 })}\n\n`);
+                    safeEnqueue(`data: ${JSON.stringify({ type: "notifications_updated", count: 0 })}\n\n`);
                 }
             };
 
@@ -36,12 +68,13 @@ export async function GET(req: NextRequest) {
             void emitCount();
 
             const interval = setInterval(() => {
-                controller.enqueue(`: ping\n\n`);
+                safeEnqueue(`: ping\n\n`);
             }, 30000);
 
             req.signal.addEventListener("abort", () => {
                 clearInterval(interval);
                 chatEventEmitter.off("notification_event", onNotification);
+                closeStream();
             });
         },
     });

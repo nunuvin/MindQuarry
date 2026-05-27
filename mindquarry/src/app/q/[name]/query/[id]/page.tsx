@@ -197,6 +197,10 @@ export default async function QueryDiscussionPage({
             return { ok: false, error: "You are not allowed to post answers in this quarry." };
         }
 
+        if (!postingPolicy.canAccessQuarry) {
+            return { ok: false, error: "You no longer have access to this quarry." };
+        }
+
         const requiresReview = shouldReviewAnswer(postingPolicy);
         const normalizedBody = (await normalizeMentionContent(body, session.user.id)).content;
 

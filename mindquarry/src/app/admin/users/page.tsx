@@ -5,7 +5,19 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { deleteUserAccount } from "@/lib/accounts";
 import { isGlobalAdmin } from "@/lib/admin";
-import { listPostingPolicies, upsertPostingPolicy } from "@/lib/moderation";
+import {
+    MODERATION_ACTION_BAN,
+    MODERATION_ACTION_REVIEW,
+    MODERATION_ACTION_SILENCE,
+    MODERATION_DURATION_PRESETS,
+    type ModerationActionType,
+    applyModerationAction,
+    describeModerationAction,
+    formatModerationDurationLabel,
+    liftModerationAction,
+    listPostingPolicies,
+    upsertPostingPolicy,
+} from "@/lib/moderation";
 import { getSiteSettings } from "@/lib/settings";
 import { isRateLimited } from "@/lib/rateLimit";
 import { generateSecureTemporaryPassword } from "@/lib/passwords";
@@ -13,9 +25,14 @@ import { MindQuarryConfig } from "@/lib/config";
 import { SecurityRateLimits } from "@/lib/security";
 import { AdminPasswordResetPanel, type AdminPasswordResetActionState } from "./AdminPasswordResetPanel";
 
-export default async function AdminUsersPage() {
+export default async function AdminUsersPage({
+    searchParams,
+}: {
+    searchParams?: Promise<{ status?: string }>;
+}) {
     const rawHeaders = await headers();
     const session = await auth.api.getSession({ headers: rawHeaders });
+    const resolvedSearchParams = searchParams ? await searchParams : {};
 
     if (!session?.user) {
         redirect("/login");
@@ -33,14 +50,58 @@ export default async function AdminUsersPage() {
         );
     }
 
-    const [settings, admins, instancePolicies] = await Promise.all([
+    const [settings, admins, instancePolicies, activeRestrictions] = await Promise.all([
         getSiteSettings(),
         db.selectFrom("global_admins")
             .innerJoin("user", "user.id", "global_admins.user_id")
             .select(["global_admins.user_id", "user.name", "user.displayUsername", "user.username"])
             .execute(),
         listPostingPolicies({}),
+        db.selectFrom("bans_and_timeouts")
+            .leftJoin("user", "user.id", "bans_and_timeouts.user_id")
+            .select([
+                "bans_and_timeouts.id",
+                "bans_and_timeouts.user_id",
+                "bans_and_timeouts.reason",
+                "bans_and_timeouts.admin_notes",
+                "bans_and_timeouts.action_type",
+                "bans_and_timeouts.review_mode",
+                "bans_and_timeouts.duration_input",
+                "bans_and_timeouts.timeout_until",
+                "bans_and_timeouts.created_at",
+                "user.name",
+                "user.displayUsername",
+                "user.username",
+            ])
+            .where("bans_and_timeouts.quarry_id", "is", null)
+            .where("bans_and_timeouts.status", "=", "active")
+            .where("bans_and_timeouts.lifted_at", "is", null)
+            .where((eb) => eb.or([
+                eb("bans_and_timeouts.timeout_until", "is", null),
+                eb("bans_and_timeouts.timeout_until", ">", new Date()),
+            ]))
+            .orderBy("bans_and_timeouts.created_at", "desc")
+            .execute(),
     ]);
+
+    const statusMessage = (() => {
+        switch (resolvedSearchParams.status) {
+        case "policy-saved":
+            return { tone: "sky", message: "Instance posting policy saved." };
+        case "restriction-saved":
+            return { tone: "sky", message: "Moderation action applied." };
+        case "restriction-lifted":
+            return { tone: "sky", message: "Moderation action lifted." };
+        case "user-not-found":
+            return { tone: "red", message: "That username was not found." };
+        case "missing-username":
+            return { tone: "red", message: "Enter a username before submitting." };
+        case "invalid-duration":
+            return { tone: "red", message: "That moderation duration was not valid." };
+        default:
+            return null;
+        }
+    })();
 
     const firstAdmin = settings?.first_admin_user_id ? await db.selectFrom("user").select(["id", "name", "displayUsername", "username"]).where("id", "=", settings.first_admin_user_id).executeTakeFirst() : null;
 
@@ -98,7 +159,7 @@ export default async function AdminUsersPage() {
             : null;
 
         if (username && !targetUser?.id) {
-            return;
+            redirect("/admin/users?status=user-not-found");
         }
 
         await upsertPostingPolicy({
@@ -110,6 +171,76 @@ export default async function AdminUsersPage() {
         });
 
         revalidatePath("/admin/users");
+        redirect("/admin/users?status=policy-saved");
+    }
+
+    async function saveInstanceRestriction(formData: FormData) {
+        "use server";
+        const rawHeaders = await headers();
+        const session = await auth.api.getSession({ headers: rawHeaders });
+        if (!session?.user || !(await isGlobalAdmin(session.user.id))) return;
+        if (isRateLimited(session.user.id, "admin_save_instance_restriction", SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
+
+        const username = ((formData.get("username") as string) || "").trim();
+        if (!username) {
+            redirect("/admin/users?status=missing-username");
+        }
+
+        const targetUser = await db.selectFrom("user")
+            .select(["id", "username"])
+            .where("username", "=", username)
+            .executeTakeFirst();
+
+        if (!targetUser?.id) {
+            redirect("/admin/users?status=user-not-found");
+        }
+
+        const actionType = ((formData.get("action_type") as string) || MODERATION_ACTION_BAN) as ModerationActionType;
+        const durationPreset = (formData.get("duration_preset") as string) || "24h";
+        const customDuration = ((formData.get("custom_duration") as string) || "").trim();
+        const durationInput = durationPreset === "custom" ? customDuration : durationPreset;
+
+        const result = await applyModerationAction({
+            actorUserId: session.user.id,
+            targetUserId: targetUser.id,
+            actionType,
+            durationInput,
+            reason: ((formData.get("reason") as string) || "").trim(),
+            adminNotes: ((formData.get("admin_notes") as string) || "").trim(),
+            purgeQueue: formData.get("purge_queue") === "on",
+        });
+
+        if (!result.ok) {
+            redirect("/admin/users?status=invalid-duration");
+        }
+
+        revalidatePath("/admin/users");
+        revalidatePath("/admin/history");
+        revalidatePath("/admin/reports");
+        redirect("/admin/users?status=restriction-saved");
+    }
+
+    async function liftInstanceRestriction(formData: FormData) {
+        "use server";
+        const rawHeaders = await headers();
+        const session = await auth.api.getSession({ headers: rawHeaders });
+        if (!session?.user || !(await isGlobalAdmin(session.user.id))) return;
+        if (isRateLimited(session.user.id, "admin_lift_instance_restriction", SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
+
+        const actionId = (formData.get("action_id") as string) || "";
+        if (!actionId) {
+            return;
+        }
+
+        await liftModerationAction({
+            actorUserId: session.user.id,
+            actionId,
+        });
+
+        revalidatePath("/admin/users");
+        revalidatePath("/admin/history");
+        revalidatePath("/admin/reports");
+        redirect("/admin/users?status=restriction-lifted");
     }
 
     async function deleteUser(formData: FormData) {
@@ -222,6 +353,14 @@ export default async function AdminUsersPage() {
                 </div>
             </section>
 
+            {statusMessage && (
+                <section className={statusMessage.tone === "red"
+                    ? "rounded-[20px] border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm font-semibold text-red-600"
+                    : "rounded-[20px] border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-sm font-semibold text-sky-700 dark:text-sky-300"}>
+                    {statusMessage.message}
+                </section>
+            )}
+
             <section className="soft-panel p-6 sm:p-8">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <div>
@@ -247,7 +386,7 @@ export default async function AdminUsersPage() {
 
                 <div className="mt-6 space-y-4">
                     {firstAdmin && (
-                        <article className="rounded-[24px] border border-sky-500/35 bg-sky-500/10 p-5">
+                        <article className="rounded-3xl border border-sky-500/35 bg-sky-500/10 p-5">
                             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                                 <div>
                                     <div className="flex flex-wrap items-center gap-2">
@@ -262,7 +401,7 @@ export default async function AdminUsersPage() {
                     )}
 
                     {admins.map(a => (
-                        <article key={a.user_id} className="rounded-[24px] border border-border/70 bg-card/70 p-5 shadow-sm">
+                        <article key={a.user_id} className="rounded-3xl border border-border/70 bg-card/70 p-5 shadow-sm">
                             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                                 <div>
                                     <div className="flex flex-wrap items-center gap-2">
@@ -283,7 +422,76 @@ export default async function AdminUsersPage() {
                 </div>
             </section>
 
-            <div className="grid gap-8 lg:grid-cols-[1.2fr_1fr]">
+            <div className="grid gap-8 xl:grid-cols-[1.15fr_0.85fr]">
+                <section className="soft-panel p-6 sm:p-8 xl:col-span-2">
+                    <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                        <div>
+                            <h2 className="font-display text-2xl font-semibold tracking-tight">Instance moderation actions</h2>
+                            <p className="mt-2 text-sm text-muted-foreground">Apply timed or permanent silence, ban, or review-required posting to any account. Use purge together with bans to hide everything that is still sitting in open moderation queues.</p>
+
+                            <form action={saveInstanceRestriction} className="mt-6 space-y-4">
+                                <input name="username" placeholder="Exact username" className="h-11 w-full rounded-2xl border border-border/70 bg-card px-4 text-sm outline-none transition focus:border-sky-400/70 focus:ring-4 focus:ring-sky-500/10" />
+                                <select name="action_type" defaultValue={MODERATION_ACTION_BAN} className="h-11 w-full rounded-2xl border border-border/70 bg-card px-4 text-sm outline-none transition focus:border-sky-400/70 focus:ring-4 focus:ring-sky-500/10">
+                                    <option value={MODERATION_ACTION_BAN}>Ban user</option>
+                                    <option value={MODERATION_ACTION_SILENCE}>Silence user</option>
+                                    <option value={MODERATION_ACTION_REVIEW}>Force review for new posts</option>
+                                </select>
+                                <div className="grid gap-4 md:grid-cols-2">
+                                    <select name="duration_preset" defaultValue="24h" className="h-11 w-full rounded-2xl border border-border/70 bg-card px-4 text-sm outline-none transition focus:border-sky-400/70 focus:ring-4 focus:ring-sky-500/10">
+                                        {MODERATION_DURATION_PRESETS.map((preset) => (
+                                            <option key={preset.value} value={preset.value}>{preset.label}</option>
+                                        ))}
+                                        <option value="custom">Custom duration</option>
+                                    </select>
+                                    <input name="custom_duration" placeholder="Custom: 45m, 3h, 2w, 6mo, 1y" className="h-11 w-full rounded-2xl border border-border/70 bg-card px-4 text-sm outline-none transition focus:border-sky-400/70 focus:ring-4 focus:ring-sky-500/10" />
+                                </div>
+                                <input name="reason" placeholder="Reason shown to admins and used for global bans" className="h-11 w-full rounded-2xl border border-border/70 bg-card px-4 text-sm outline-none transition focus:border-sky-400/70 focus:ring-4 focus:ring-sky-500/10" />
+                                <textarea name="admin_notes" rows={3} placeholder="Internal notes" className="w-full rounded-[20px] border border-border/70 bg-card px-4 py-3 text-sm outline-none transition focus:border-sky-400/70 focus:ring-4 focus:ring-sky-500/10" />
+                                <label className="flex items-center gap-3 rounded-2xl border border-border/70 bg-muted/20 px-4 py-3 text-sm font-medium text-foreground">
+                                    <input type="checkbox" name="purge_queue" className="h-4 w-4 rounded border-border" />
+                                    Ban and purge any still-open moderation queue items by this user
+                                </label>
+                                <button type="submit" className="inline-flex h-11 items-center justify-center rounded-full border border-sky-500/40 bg-sky-500 px-5 text-sm font-semibold text-white transition hover:bg-sky-600 cursor-pointer">
+                                    Apply Action
+                                </button>
+                            </form>
+                        </div>
+
+                        <div>
+                            <h2 className="font-display text-2xl font-semibold tracking-tight">Active instance restrictions</h2>
+                            <p className="mt-2 text-sm text-muted-foreground">Undo or unban individual actions here. Permanent actions stay active until you lift them.</p>
+                            <div className="mt-6 space-y-3 text-sm">
+                                {activeRestrictions.length === 0 && (
+                                    <article className="rounded-[20px] border border-dashed border-border/80 bg-card/50 px-4 py-5 text-muted-foreground">
+                                        No active instance restrictions.
+                                    </article>
+                                )}
+                                {activeRestrictions.map((restriction) => (
+                                    <article key={restriction.id} className="rounded-[20px] border border-border/70 bg-card/70 px-4 py-4">
+                                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                            <div>
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <span className="text-base font-semibold text-foreground">{restriction.displayUsername || restriction.username || restriction.name || restriction.user_id}</span>
+                                                    <span className="rounded-full border border-border/70 bg-muted/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">{describeModerationAction(restriction.action_type)}</span>
+                                                </div>
+                                                <div className="mt-2 text-muted-foreground">Duration: {formatModerationDurationLabel(restriction.duration_input, restriction.timeout_until)}</div>
+                                                {restriction.reason && <div className="mt-1 text-muted-foreground">Reason: {restriction.reason}</div>}
+                                                {restriction.admin_notes && <div className="mt-1 text-muted-foreground">Notes: {restriction.admin_notes}</div>}
+                                            </div>
+                                            <form action={liftInstanceRestriction}>
+                                                <input type="hidden" name="action_id" value={restriction.id} />
+                                                <button type="submit" className="inline-flex h-10 items-center justify-center rounded-full border border-red-500/40 px-4 text-sm font-semibold text-red-600 transition hover:bg-red-500 hover:text-white cursor-pointer">
+                                                    {restriction.action_type === MODERATION_ACTION_BAN ? "Unban" : "Undo"}
+                                                </button>
+                                            </form>
+                                        </div>
+                                    </article>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
                 <section className="soft-panel p-6 sm:p-8">
                     <div className="flex flex-col gap-2">
                         <h2 className="font-display text-2xl font-semibold tracking-tight">Instance posting policy</h2>

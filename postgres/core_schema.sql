@@ -80,8 +80,16 @@ CREATE TABLE IF NOT EXISTS mq_public.bans_and_timeouts (
     issued_by_id VARCHAR(255) REFERENCES mqauth."user"(id) ON DELETE SET NULL,
     reason TEXT,
     admin_notes TEXT,
+    action_type VARCHAR(50) DEFAULT 'ban',
+    review_mode VARCHAR(50),
+    can_post_queries BOOLEAN,
+    can_post_answers BOOLEAN,
+    applies_to_messaging BOOLEAN DEFAULT false,
+    duration_input VARCHAR(50),
     status VARCHAR(50),
     timeout_until TIMESTAMPTZ,
+    lifted_at TIMESTAMPTZ,
+    lifted_by_id VARCHAR(255) REFERENCES mqauth."user"(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 

@@ -147,8 +147,16 @@ interface BansAndTimeoutsTable {
     issued_by_id: string | null;
     reason: string | null;
     admin_notes: string | null;
+    action_type: string | null;
+    review_mode: string | null;
+    can_post_queries: boolean | null;
+    can_post_answers: boolean | null;
+    applies_to_messaging: boolean | null;
+    duration_input: string | null;
     status: string | null;
     timeout_until: Date | null;
+    lifted_at: Date | null;
+    lifted_by_id: string | null;
     created_at: Date | null;
 }
 

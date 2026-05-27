@@ -5,6 +5,7 @@ import SubmitQueryPage from '@/app/q/[name]/submit/page'
 function createChain<T>(result: T, methods: string[] = ['select', 'where']) {
   const chain: Record<string, jest.Mock> = {
     executeTakeFirst: jest.fn().mockResolvedValue(result),
+    execute: jest.fn().mockResolvedValue(result),
   }
 
   methods.forEach((method) => {
@@ -21,6 +22,7 @@ const quarryChain = createChain({
   is_invite_only: false,
   allow_user_tags: true,
 })
+const followsChain = createChain([], ['innerJoin', 'select', 'where', 'orderBy'])
 
 const getAvailableTagsForQuarry = jest.fn()
 
@@ -40,6 +42,7 @@ jest.mock('@/lib/db', () => ({
   db: {
     selectFrom: jest.fn((table: string) => {
       if (table === 'quarries') return quarryChain
+      if (table === 'follows') return followsChain
       throw new Error(`Unexpected table ${table}`)
     }),
   },
