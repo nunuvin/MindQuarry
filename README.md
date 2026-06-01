@@ -4,7 +4,7 @@
 
 # MindQuarry
 
-MindQuarry is a Stack Overflow-style Q&A site organized around named communities called quarries. It combines public knowledge sharing, membership-aware spaces, rich moderation workflows, live notifications, and direct or group messaging in one product.
+MindQuarry is a Knowledge, Question & Answer site organized around named communities called quarries. It combines public knowledge sharing, membership-aware spaces, rich moderation workflows, live notifications, and direct or group messaging in one product.
 
 ## What This Is
 
