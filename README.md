@@ -34,13 +34,17 @@ MindQuarry is built for question-and-answer workflows first:
 
 ## Screenshots
 
-| Feed | Community |
+| Feed | Feed Alt |
 | --- | --- |
-| [![Main feed](screenshots/home-feed.png)](screenshots/home-feed.png) | [![Quarry page](screenshots/quarry-overview.png)](screenshots/quarry-overview.png) |
-| Messaging | Profile |
-| [![Messaging](screenshots/messaging-dark-theme.png)](screenshots/messaging-dark-theme.png) | [![Profile](screenshots/user-profile.png)](screenshots/user-profile.png) |
+| [![Main feed](screenshots/home-feed.png)](screenshots/home-feed.png) | [![Alternate feed](screenshots/home-feed-alt.png)](screenshots/home-feed-alt.png) |
+| Community | Profile |
+| [![Quarry page](screenshots/quarry-overview.png)](screenshots/quarry-overview.png) | [![Profile](screenshots/user-profile.png)](screenshots/user-profile.png) |
+| Messaging | Chat Thread |
+| [![Messaging](screenshots/messaging-dark-theme.png)](screenshots/messaging-dark-theme.png) | [![Chat thread](screenshots/messaging-chat-thread.png)](screenshots/messaging-chat-thread.png) |
+| Query Thread 1 | Query Thread 2 |
+| [![Query thread 1](screenshots/query-thread-01.png)](screenshots/query-thread-01.png) | [![Query thread 2](screenshots/query-thread-02.png)](screenshots/query-thread-02.png) |
 
-Additional captures live under [screenshots/](screenshots/), including query-thread examples and chat-specific views.
+All current product captures are also available directly under [screenshots/](screenshots/).
 
 ## Stack
 
