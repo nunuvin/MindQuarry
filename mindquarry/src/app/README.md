@@ -32,3 +32,10 @@ This folder owns page-level behavior such as:
 - Keep auth checks and redirects in the route layer.
 - Avoid pushing reusable UI patterns down into page files when they belong in `src/components/`.
 - Prefer calling shared helpers from `src/lib/` rather than embedding domain logic directly into routes.
+
+## Related Docs
+
+- Source overview: [../README.md](../README.md)
+- Components overview: [../components/README.md](../components/README.md)
+- Shared logic overview: [../lib/README.md](../lib/README.md)
+- App overview: [../../README.md](../../README.md)

@@ -20,9 +20,14 @@ describe('utility helpers', () => {
     ).toBe(`Hello &<world> 'quote' "double"`)
   })
 
+  it('preserves emoji content when converting rich text to plain text', () => {
+    expect(richTextToPlainText('<p>Hello 😀🔥</p>')).toBe('Hello 😀🔥')
+  })
+
   it('detects when rich text content is effectively empty', () => {
     expect(hasRichTextContent('<p> &nbsp; </p>')).toBe(false)
     expect(hasRichTextContent('<p>Visible</p>')).toBe(true)
+    expect(hasRichTextContent('<p>😀</p>')).toBe(true)
   })
 
   it('returns the original preview when the plain text fits within the limit', () => {

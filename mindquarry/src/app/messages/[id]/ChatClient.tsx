@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Ellipsis, Trash2, UsersRound } from "lucide-react";
+import { ChevronDown, ChevronUp, Ellipsis, Trash2, UsersRound } from "lucide-react";
 import { TipTapEditor } from "@/components/TipTapEditor";
 import { TipTapRenderer } from "@/components/TipTapRenderer";
 import { UsernameTokenInput, type UsernameTokenInputHandle } from "@/components/username-token-input";
@@ -112,6 +112,7 @@ export function ChatClient({
     const [isSavingGroupName, setIsSavingGroupName] = useState(false);
     const [isAddingParticipants, setIsAddingParticipants] = useState(false);
     const [removingParticipantId, setRemovingParticipantId] = useState<string | null>(null);
+    const [isGroupSettingsExpanded, setIsGroupSettingsExpanded] = useState(false);
 
     const upsertPendingMessage = (id: string, body: string) => {
         setPendingMessages((currentMessages) => {
@@ -363,6 +364,10 @@ export function ChatClient({
         setGroupName(conversationMeta?.name || "");
     }, [conversationMeta?.name]);
 
+    useEffect(() => {
+        setIsGroupSettingsExpanded(false);
+    }, [conversationId]);
+
     const handleComposerKeyDown = (event: KeyboardEvent) => {
         if (event.key === "Enter" && !event.shiftKey && !event.altKey && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();
@@ -377,7 +382,7 @@ export function ChatClient({
 
     return (
         <div className="page-shell max-w-7xl">
-            <div className={`grid gap-6 ${conversationMeta?.isGroup ? "xl:grid-cols-[minmax(0,1fr)_20rem]" : ""}`}>
+            <div className="space-y-6">
                 <div className="min-w-0">
                     <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <div className="flex min-w-0 items-center gap-4">
@@ -390,6 +395,19 @@ export function ChatClient({
                             </div>
                         </div>
                         <div className="flex flex-wrap gap-2">
+                            {conversationMeta?.isGroup && (
+                                <button
+                                    type="button"
+                                    aria-expanded={isGroupSettingsExpanded}
+                                    aria-controls="group-settings-panel"
+                                    aria-label={isGroupSettingsExpanded ? "Collapse group settings" : "Expand group settings"}
+                                    onClick={() => setIsGroupSettingsExpanded((currentState) => !currentState)}
+                                    className="soft-button rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em]"
+                                >
+                                    <span>Group Settings</span>
+                                    {isGroupSettingsExpanded ? <ChevronUp className="ml-2 h-4 w-4" /> : <ChevronDown className="ml-2 h-4 w-4" />}
+                                </button>
+                            )}
                             <Link href={`/messages/${conversationId}/report`} className="soft-button rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-red-500">
                                 Report chat
                             </Link>
@@ -407,7 +425,7 @@ export function ChatClient({
                         </div>
                     </div>
 
-                    <div className="soft-panel relative flex h-[calc(100vh-9.5rem)] min-h-[34rem] flex-col overflow-hidden">
+                    <div className="soft-panel relative flex h-[calc(100vh-9.5rem)] min-h-136 flex-col overflow-hidden">
                         <div className="flex-1 overflow-y-auto p-6 space-y-6 flex flex-col">
                             {messages.map(msg => {
                                 const isMe = msg.sender_id === userId;
@@ -526,103 +544,109 @@ export function ChatClient({
                     </div>
                 </div>
 
-                {conversationMeta?.isGroup && (
-                    <aside className="space-y-6 xl:sticky xl:top-24 xl:self-start">
-                        <div className="soft-panel p-5 sm:p-6">
-                            <div className="mb-5 flex items-start justify-between gap-3 border-b border-border/70 pb-4">
-                                <div>
-                                    <p className="font-display text-xs font-semibold uppercase tracking-[0.22em] text-sky-600 dark:text-sky-400">Group Settings</p>
-                                    <h2 className="mt-2 text-xl font-semibold tracking-tight">Members and name</h2>
-                                </div>
-                                <UsersRound className="h-5 w-5 text-muted-foreground" />
+                {conversationMeta?.isGroup && isGroupSettingsExpanded && (
+                    <aside id="group-settings-panel" className="soft-panel p-5 sm:p-6">
+                        <div className="mb-5 flex items-start justify-between gap-3 border-b border-border/70 pb-4">
+                            <div>
+                                <p className="font-display text-xs font-semibold uppercase tracking-[0.22em] text-sky-600 dark:text-sky-400">Group Settings</p>
+                                <h2 className="mt-2 text-xl font-semibold tracking-tight">Members and name</h2>
                             </div>
+                            <button
+                                type="button"
+                                aria-label="Collapse group settings"
+                                onClick={() => setIsGroupSettingsExpanded(false)}
+                                className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-border/70 bg-card/80 text-muted-foreground transition hover:text-foreground"
+                            >
+                                <ChevronUp className="h-4 w-4" />
+                            </button>
+                        </div>
 
-                            {conversationMeta.canManageParticipants && renameConversationAction ? (
-                                <form
-                                    ref={renameFormRef}
-                                    className="space-y-3"
-                                    onSubmit={(event) => {
-                                        event.preventDefault();
-                                        void handleRenameConversation();
-                                    }}
-                                >
-                                    <label className="block text-sm font-semibold text-foreground">Group Name</label>
-                                    <Input
-                                        name="name"
-                                        value={groupName}
-                                        onChange={(event) => setGroupName(event.target.value)}
-                                        className="h-11 rounded-2xl"
-                                        placeholder="Name this group"
-                                    />
-                                    <button type="submit" disabled={isSavingGroupName} className="soft-button-primary w-full justify-center rounded-full py-2.5 disabled:cursor-not-allowed disabled:opacity-60">
-                                        {isSavingGroupName ? "Saving..." : "Save Name"}
-                                    </button>
-                                </form>
-                            ) : (
-                                <div className="rounded-2xl border border-border/70 bg-muted/20 px-4 py-3 text-sm text-muted-foreground">
-                                    Only group admins can rename this chat or change the membership list.
-                                </div>
-                            )}
+                        {conversationMeta.canManageParticipants && renameConversationAction ? (
+                            <form
+                                ref={renameFormRef}
+                                className="space-y-3"
+                                onSubmit={(event) => {
+                                    event.preventDefault();
+                                    void handleRenameConversation();
+                                }}
+                            >
+                                <label htmlFor="group-settings-name" className="block text-sm font-semibold text-foreground">Group Name</label>
+                                <Input
+                                    id="group-settings-name"
+                                    name="name"
+                                    value={groupName}
+                                    onChange={(event) => setGroupName(event.target.value)}
+                                    className="h-11 rounded-2xl"
+                                    placeholder="Name this group"
+                                />
+                                <button type="submit" disabled={isSavingGroupName} className="soft-button-primary w-full justify-center rounded-full py-2.5 disabled:cursor-not-allowed disabled:opacity-60">
+                                    {isSavingGroupName ? "Saving..." : "Save Name"}
+                                </button>
+                            </form>
+                        ) : (
+                            <div className="rounded-2xl border border-border/70 bg-muted/20 px-4 py-3 text-sm text-muted-foreground">
+                                Only group admins can rename this chat or change the membership list.
+                            </div>
+                        )}
 
-                            <div className="mt-6 space-y-3">
-                                <div className="text-sm font-semibold text-foreground">Participants</div>
-                                {conversationMeta.participants.map((participantItem) => {
-                                    const label = participantItem.displayUsername || participantItem.username || participantItem.name || participantItem.user_id;
-                                    const isSelf = participantItem.user_id === userId;
-                                    const canRemove = isSelf || Boolean(conversationMeta.canManageParticipants);
-                                    return (
-                                        <div key={participantItem.user_id} className="flex items-center justify-between gap-3 rounded-2xl border border-border/70 bg-card/80 px-4 py-3">
-                                            <div className="min-w-0">
-                                                <div className="truncate text-sm font-semibold text-foreground">{label}</div>
-                                                <div className="mt-1 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                                                    {participantItem.role === "admin" ? "Admin" : "Member"}{isSelf ? " · You" : ""}
-                                                </div>
+                        <div className="mt-6 space-y-3">
+                            <div className="text-sm font-semibold text-foreground">Participants</div>
+                            {conversationMeta.participants.map((participantItem) => {
+                                const label = participantItem.displayUsername || participantItem.username || participantItem.name || participantItem.user_id;
+                                const isSelf = participantItem.user_id === userId;
+                                const canRemove = isSelf || Boolean(conversationMeta.canManageParticipants);
+                                return (
+                                    <div key={participantItem.user_id} className="flex items-center justify-between gap-3 rounded-2xl border border-border/70 bg-card/80 px-4 py-3">
+                                        <div className="min-w-0">
+                                            <div className="truncate text-sm font-semibold text-foreground">{label}</div>
+                                            <div className="mt-1 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                                                {participantItem.role === "admin" ? "Admin" : "Member"}{isSelf ? " · You" : ""}
                                             </div>
-                                            {canRemove && (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => void handleRemoveParticipant(participantItem.user_id)}
-                                                    disabled={removingParticipantId === participantItem.user_id}
-                                                    className="text-xs font-semibold uppercase tracking-[0.14em] text-red-500 transition hover:underline disabled:cursor-not-allowed disabled:opacity-60"
-                                                >
-                                                    {removingParticipantId === participantItem.user_id ? "Working..." : isSelf ? "Leave" : "Remove"}
-                                                </button>
-                                            )}
                                         </div>
-                                    );
-                                })}
-                            </div>
+                                        {canRemove && (
+                                            <button
+                                                type="button"
+                                                onClick={() => void handleRemoveParticipant(participantItem.user_id)}
+                                                disabled={removingParticipantId === participantItem.user_id}
+                                                className="text-xs font-semibold uppercase tracking-[0.14em] text-red-500 transition hover:underline disabled:cursor-not-allowed disabled:opacity-60"
+                                            >
+                                                {removingParticipantId === participantItem.user_id ? "Working..." : isSelf ? "Leave" : "Remove"}
+                                            </button>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
 
-                            {conversationMeta.canManageParticipants && addParticipantsAction && validateParticipantUsernameAction && (
-                                <form
-                                    ref={addParticipantFormRef}
-                                    className="mt-6 space-y-4 border-t border-border/70 pt-5"
-                                    onSubmit={(event) => {
-                                        event.preventDefault();
+                        {conversationMeta.canManageParticipants && addParticipantsAction && validateParticipantUsernameAction && (
+                            <form
+                                ref={addParticipantFormRef}
+                                className="mt-6 space-y-4 border-t border-border/70 pt-5"
+                                onSubmit={(event) => {
+                                    event.preventDefault();
+                                    void handleAddParticipants();
+                                }}
+                            >
+                                <UsernameTokenInput
+                                    ref={participantInputRef}
+                                    name="participants"
+                                    label="Add People"
+                                    placeholder="Type usernames to add"
+                                    description="Validated usernames turn into blue chips and get access to the full chat history as soon as you add them."
+                                    suggestions={conversationMeta.followedUsernames || []}
+                                    blockedUsernames={conversationMeta.participants.map((participantItem) => participantItem.username).filter((username): username is string => Boolean(username))}
+                                    validateUsernameAction={validateParticipantUsernameAction}
+                                    onCtrlEnter={() => {
                                         void handleAddParticipants();
                                     }}
-                                >
-                                    <UsernameTokenInput
-                                        ref={participantInputRef}
-                                        name="participants"
-                                        label="Add People"
-                                        placeholder="Type usernames to add"
-                                        description="Validated usernames turn into blue chips and get access to the full chat history as soon as you add them."
-                                        suggestions={conversationMeta.followedUsernames || []}
-                                        blockedUsernames={conversationMeta.participants.map((participantItem) => participantItem.username).filter((username): username is string => Boolean(username))}
-                                        validateUsernameAction={validateParticipantUsernameAction}
-                                        onCtrlEnter={() => {
-                                            void handleAddParticipants();
-                                        }}
-                                    />
-                                    <button type="submit" disabled={isAddingParticipants} className="soft-button-primary w-full justify-center rounded-full py-2.5 disabled:cursor-not-allowed disabled:opacity-60">
-                                        {isAddingParticipants ? "Adding..." : "Add People"}
-                                    </button>
-                                </form>
-                            )}
+                                />
+                                <button type="submit" disabled={isAddingParticipants} className="soft-button-primary w-full justify-center rounded-full py-2.5 disabled:cursor-not-allowed disabled:opacity-60">
+                                    {isAddingParticipants ? "Adding..." : "Add People"}
+                                </button>
+                            </form>
+                        )}
 
-                            {settingsError && <p className="mt-4 text-sm font-semibold text-red-500">{settingsError}</p>}
-                        </div>
+                        {settingsError && <p className="mt-4 text-sm font-semibold text-red-500">{settingsError}</p>}
                     </aside>
                 )}
             </div>

@@ -98,6 +98,8 @@ export default async function AdminUsersPage({
             return { tone: "red", message: "Enter a username before submitting." };
         case "invalid-duration":
             return { tone: "red", message: "That moderation duration was not valid." };
+        case "protected-target":
+            return { tone: "red", message: "Instance admins cannot moderate protected staff targets." };
         default:
             return null;
         }
@@ -211,6 +213,10 @@ export default async function AdminUsersPage({
         });
 
         if (!result.ok) {
+            if (result.error === "protected-target") {
+                redirect("/admin/users?status=protected-target");
+            }
+
             redirect("/admin/users?status=invalid-duration");
         }
 

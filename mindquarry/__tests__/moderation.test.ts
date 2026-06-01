@@ -21,6 +21,12 @@ jest.mock('@/lib/db', () => ({
     },
 }));
 
+const isGlobalAdmin = jest.fn();
+
+jest.mock('@/lib/admin', () => ({
+    isGlobalAdmin: (...args: unknown[]) => isGlobalAdmin(...args),
+}));
+
 jest.mock('@/lib/utils', () => ({
     generateUUID: jest.fn(() => 'test-uuid'),
 }));
@@ -29,14 +35,17 @@ import {
     MODERATION_ACTION_BAN,
     MODERATION_ACTION_REVIEW,
     MODERATION_ACTION_SILENCE,
+    REVIEW_MODE_NONE,
     REVIEW_MODE_QUERY,
     REVIEW_MODE_QUERY_AND_ANSWER,
     describeModerationAction,
     formatModerationDurationLabel,
     getEffectivePostingPolicy,
     getEscalatedDurationInput,
+    getQuarryStaffRank,
     parseModerationDurationInput,
     resolvePostingPolicyRows,
+    canApplyModerationToTarget,
     getNextModerationActionType,
     shouldReviewAnswer,
     shouldReviewQuery,
@@ -47,6 +56,8 @@ describe('moderation helpers', () => {
         executeTakeFirst.mockReset();
         execute.mockReset();
         selectFrom.mockClear();
+        isGlobalAdmin.mockReset();
+        isGlobalAdmin.mockResolvedValue(false);
     });
 
     it('parses supported custom duration units', () => {
@@ -175,5 +186,37 @@ describe('moderation helpers', () => {
 
         expect(selectFrom).toHaveBeenCalledWith('quarries');
         expect(selectFrom).toHaveBeenCalledWith('bans_and_timeouts');
+    });
+
+    it('lets instance admins bypass posting restrictions entirely', async () => {
+        isGlobalAdmin.mockResolvedValue(true);
+
+        await expect(getEffectivePostingPolicy({ quarryId: 'quarry-1', userId: 'admin-1' })).resolves.toEqual({
+            reviewMode: REVIEW_MODE_NONE,
+            canPostQueries: true,
+            canPostAnswers: true,
+            canSendMessages: true,
+            canAccessQuarry: true,
+            activeRestrictions: [],
+        });
+
+        expect(selectFrom).not.toHaveBeenCalled();
+    });
+
+    it('ranks quarry staff roles for target protection checks', () => {
+        expect(getQuarryStaffRank('admin')).toBe(2);
+        expect(getQuarryStaffRank('moderator')).toBe(1);
+        expect(getQuarryStaffRank('member')).toBe(0);
+        expect(getQuarryStaffRank(null)).toBe(0);
+    });
+
+    it('blocks same-role and higher-role moderation targets', () => {
+        expect(canApplyModerationToTarget({ actorQuarryRole: 'admin', targetQuarryRole: 'admin' })).toBe(false);
+        expect(canApplyModerationToTarget({ actorQuarryRole: 'moderator', targetQuarryRole: 'moderator' })).toBe(false);
+        expect(canApplyModerationToTarget({ actorQuarryRole: 'moderator', targetQuarryRole: 'admin' })).toBe(false);
+        expect(canApplyModerationToTarget({ actorQuarryRole: 'admin', targetQuarryRole: 'moderator' })).toBe(true);
+        expect(canApplyModerationToTarget({ actorQuarryRole: 'admin', targetIsGlobalAdmin: true })).toBe(false);
+        expect(canApplyModerationToTarget({ actorIsGlobalAdmin: true, targetQuarryRole: 'admin' })).toBe(true);
+        expect(canApplyModerationToTarget({ actorIsGlobalAdmin: true, targetIsGlobalAdmin: true })).toBe(false);
     });
 });

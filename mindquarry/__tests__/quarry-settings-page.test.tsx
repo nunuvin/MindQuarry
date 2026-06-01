@@ -139,4 +139,17 @@ describe('Quarry settings page', () => {
     expect(screen.getByText('q/postgres Settings')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Open Mod History' })).toHaveAttribute('href', '/q/postgres/mod/history')
   })
+
+  it('renders the protected-target status message', async () => {
+    getAvailableTagsForQuarry.mockResolvedValue([])
+
+    const Component = await QuarrySettingsPage({
+      params: Promise.resolve({ name: 'postgres' }),
+      searchParams: Promise.resolve({ tab: 'bans', status: 'protected-target' }),
+    })
+
+    render(Component)
+
+    expect(screen.getByText('You cannot moderate an equal or higher quarry staff role, and instance admins are protected.')).toBeInTheDocument()
+  })
 })

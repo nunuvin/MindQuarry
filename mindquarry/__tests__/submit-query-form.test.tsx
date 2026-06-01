@@ -68,4 +68,20 @@ describe('SubmitQueryForm', () => {
 
     await waitFor(() => expect(submitAction).toHaveBeenCalledTimes(1))
   })
+
+  it('preserves emoji in the query title and body when submitting', async () => {
+    const submitAction = jest.fn().mockResolvedValue({ ok: true })
+
+    render(<SubmitQueryForm submitAction={submitAction} />)
+
+    fireEvent.change(screen.getByPlaceholderText('What is your question?'), { target: { value: 'How do I render 😀 reactions correctly?' } })
+    fireEvent.change(screen.getByLabelText('Body'), { target: { value: '<p>Testing emoji-only answers too 😀🔥</p>' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Post Query' }))
+
+    await waitFor(() => expect(submitAction).toHaveBeenCalledTimes(1))
+
+    const submittedData = submitAction.mock.calls[0][0] as FormData
+    expect(submittedData.get('title')).toBe('How do I render 😀 reactions correctly?')
+    expect(submittedData.get('body')).toBe('<p>Testing emoji-only answers too 😀🔥</p>')
+  })
 })

@@ -36,6 +36,7 @@ const queriesChain = createChain([
     displayUsername: 'alice',
     username: 'alice',
     views: 4,
+    is_hidden: false,
     validation_status: 'approved',
     is_archived: false,
     first_answer_body: null,
@@ -114,5 +115,38 @@ describe('Quarry page', () => {
 
     expect(screen.getByText('qadmin')).toBeInTheDocument()
     expect(screen.getByText('How do I test this?')).toBeInTheDocument()
+  })
+
+  it('shows quarry staff access and hidden review content for moderators', async () => {
+    queriesChain.execute.mockResolvedValueOnce([
+      {
+        id: 'query-1',
+        title: 'How do I test this?',
+        body: '<p>Question body</p>',
+        score: 2,
+        accepted_answer_id: null,
+        created_at: new Date('2026-05-25T10:00:00Z'),
+        author_id: 'user-1',
+        name: 'Alice',
+        displayUsername: 'alice',
+        username: 'alice',
+        views: 4,
+        is_hidden: true,
+        validation_status: 'pending',
+        is_archived: false,
+        first_answer_body: null,
+      },
+    ])
+
+    const Component = await QuarryPage({
+      params: Promise.resolve({ name: 'javascript' }),
+      searchParams: Promise.resolve({}),
+    })
+
+    render(Component)
+
+    expect(screen.getByText('Quarry Staff')).toBeInTheDocument()
+    expect(screen.getByText('Pending Review')).toBeInTheDocument()
+    expect(screen.getByText('Hidden')).toBeInTheDocument()
   })
 })

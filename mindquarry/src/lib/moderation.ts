@@ -1,5 +1,6 @@
 import type { Kysely } from "kysely";
 
+import { isGlobalAdmin } from "./admin";
 import { db, type Database } from "./db";
 import { generateUUID } from "./utils";
 
@@ -649,6 +650,15 @@ export async function applyModerationAction(options: {
     const actionType = normalizeModerationActionType(options.actionType);
     const now = new Date();
     const quarryId = options.quarryId || null;
+    const targetValidation = await validateModerationTarget({
+        actorUserId: options.actorUserId,
+        targetUserId: options.targetUserId,
+        quarryId,
+    });
+    if (!targetValidation.ok) {
+        return { ok: false, error: targetValidation.error };
+    }
+
     const reviewMode = actionType === MODERATION_ACTION_REVIEW
         ? REVIEW_MODE_QUERY_AND_ANSWER
         : normalizeReviewMode(options.reviewMode);
@@ -791,6 +801,15 @@ export async function extendModerationAction(options: {
         return { ok: false, error: "Permanent moderation actions do not need an extension." };
     }
 
+    const targetValidation = await validateModerationTarget({
+        actorUserId: options.actorUserId,
+        targetUserId: existing.userId,
+        quarryId: existing.quarryId,
+    });
+    if (!targetValidation.ok) {
+        return { ok: false, error: targetValidation.error };
+    }
+
     const baseDate = existing.timeoutUntil && existing.timeoutUntil > new Date()
         ? existing.timeoutUntil
         : new Date();
@@ -828,6 +847,15 @@ export async function escalateModerationAction(options: {
 
     const nextActionType = options.nextActionType || getNextModerationActionType(existing.actionType);
     const durationInput = options.durationInput || getEscalatedDurationInput(existing.actionType);
+
+    const targetValidation = await validateModerationTarget({
+        actorUserId: options.actorUserId,
+        targetUserId: existing.userId,
+        quarryId: existing.quarryId,
+    });
+    if (!targetValidation.ok) {
+        return { ok: false, error: targetValidation.error };
+    }
 
     await liftModerationAction({
         actorUserId: options.actorUserId,
@@ -873,6 +901,71 @@ export function canModerateQuarry(role: string | null | undefined, viewerIsGloba
     return viewerIsGlobalAdmin || role === "admin" || role === "moderator";
 }
 
+export function getQuarryStaffRank(role: string | null | undefined) {
+    if (role === "admin") {
+        return 2;
+    }
+
+    if (role === "moderator") {
+        return 1;
+    }
+
+    return 0;
+}
+
+export function canApplyModerationToTarget(options: {
+    actorIsGlobalAdmin?: boolean;
+    targetIsGlobalAdmin?: boolean;
+    actorQuarryRole?: string | null;
+    targetQuarryRole?: string | null;
+}) {
+    if (options.targetIsGlobalAdmin) {
+        return false;
+    }
+
+    if (options.actorIsGlobalAdmin) {
+        return true;
+    }
+
+    const actorRank = getQuarryStaffRank(options.actorQuarryRole);
+    const targetRank = getQuarryStaffRank(options.targetQuarryRole);
+
+    if (actorRank === 0) {
+        return false;
+    }
+
+    if (targetRank === 0) {
+        return true;
+    }
+
+    return actorRank > targetRank;
+}
+
+async function validateModerationTarget(options: {
+    actorUserId: string;
+    targetUserId: string;
+    quarryId?: string | null;
+}) {
+    const quarryId = options.quarryId || null;
+    const [actorIsGlobalAdmin, targetIsGlobalAdmin, actorQuarryRole, targetQuarryRole] = await Promise.all([
+        isGlobalAdmin(options.actorUserId),
+        isGlobalAdmin(options.targetUserId),
+        quarryId ? getQuarryMembershipRole(quarryId, options.actorUserId) : Promise.resolve(null),
+        quarryId ? getQuarryMembershipRole(quarryId, options.targetUserId) : Promise.resolve(null),
+    ]);
+
+    if (!canApplyModerationToTarget({
+        actorIsGlobalAdmin,
+        targetIsGlobalAdmin,
+        actorQuarryRole,
+        targetQuarryRole,
+    })) {
+        return { ok: false, error: "protected-target" } as const;
+    }
+
+    return { ok: true } as const;
+}
+
 export function shouldReviewQuery(policy: ResolvedPostingPolicy) {
     return policy.reviewMode === REVIEW_MODE_QUERY || policy.reviewMode === REVIEW_MODE_QUERY_AND_ANSWER;
 }
@@ -885,6 +978,10 @@ export async function getEffectivePostingPolicy(options: {
     quarryId: string;
     userId: string;
 }) {
+    if (await isGlobalAdmin(options.userId)) {
+        return DEFAULT_POSTING_POLICY;
+    }
+
     const [instanceDefault, quarryDefault, instanceUser, quarryUser, quarry, activeRestrictions] = await Promise.all([
         db.selectFrom("posting_policies")
             .select(["id", "quarry_id", "user_id", "review_mode", "can_post_queries", "can_post_answers"])

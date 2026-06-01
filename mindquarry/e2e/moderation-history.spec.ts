@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 
+import { readPlaywrightCredentials } from './auth.shared'
 import { authStatePaths } from './auth.shared'
 import { createThrowawayUser, installCookieNoticeBypass } from './test-helpers'
 
@@ -82,4 +83,24 @@ test('quarry moderation history can escalate a seeded restriction to instance ad
   ])
 
   await expect(page.getByText('Moderation action reversed.')).toBeVisible({ timeout: 15000 })
+})
+
+test('instance admins cannot apply moderation to another instance admin', async ({ page }) => {
+  test.setTimeout(60000)
+  const credentials = await readPlaywrightCredentials()
+  await installCookieNoticeBypass(page)
+
+  await page.goto('/admin/users')
+  const actionForm = page.locator('form').filter({ has: page.getByRole('button', { name: 'Apply Action' }) }).first()
+
+  await actionForm.getByPlaceholder('Exact username').fill(credentials.username)
+  await actionForm.locator('select[name="action_type"]').selectOption({ label: 'Silence user' })
+  await actionForm.getByPlaceholder('Reason shown to admins and used for global bans').fill('Protected target Playwright coverage')
+
+  await Promise.all([
+    page.waitForURL(/\/admin\/users\?status=protected-target/, { timeout: 20000 }),
+    actionForm.getByRole('button', { name: 'Apply Action' }).click(),
+  ])
+
+  await expect(page.getByText('Instance admins cannot moderate protected staff targets.')).toBeVisible({ timeout: 15000 })
 })

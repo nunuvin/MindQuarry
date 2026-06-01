@@ -1,50 +1,29 @@
 # MindQuarry App
 
-`mindquarry/` contains the Next.js application for MindQuarry.
+`mindquarry/` contains the Next.js application for the MindQuarry product.
 
-At a product level, this app is a Q&A system with community boundaries, moderation tooling, messaging, and visibility-aware social features. It is not just a feed plus thread UI; the implementation already includes a sizeable amount of lifecycle and policy logic around what can be posted, who can see it, and how admins and moderators intervene.
+Use the repository root [README](../README.md) for the product overview, screenshots, ERD, and high-level setup path. This document is the app-focused companion: what lives here, how to run it, and which docs to open next.
 
-## Main Product Areas
+## What Lives In This Folder
 
-### Core Q&A
+- App Router routes under `src/app/`
+- shared UI under `src/components/`
+- shared auth, data, moderation, search, and utility code under `src/lib/`
+- Jest tests under `__tests__/`
+- Playwright coverage under `e2e/`
+- local maintenance scripts under `scripts/`
 
-- Quarry index and quarry detail pages
-- Query submission, query discussion, answers, replies, and accepted answers
-- Voting and view tracking
-- Rich-text authoring and sanitized rendering
-- Thread follow/subscription flows
-- Mention suggestions sourced from followed users and current thread participants, plus `@all` support for notifying thread followers
+## Current App Capabilities
 
-### Search And Discovery
+- Core Q&A: quarries, queries, answers, accepted answers, votes, tags, follows, and view tracking.
+- Discovery: search plus access-reason-aware feed and listing surfaces.
+- Identity: Better Auth signup and login with username support.
+- Social: profiles, follows, mention notifications, unread badge counts, and live notification streaming.
+- Messaging: direct chats, group chats, read tracking, hide flows, reports, and recipient notifications.
+- Moderation: pending review, history, reversals, extensions, intensification, escalations, and posting restrictions.
+- Administration: reports, user management, temporary passwords, global-admin overrides, and instance-wide moderation surfaces.
 
-- Search scopes for users, quarries, and queries
-- `u:`, `q:`, `p:`, and `query:` prefixes
-- Answer-body matching as well as query-body/title matching
-- Access-aware search results, including admin-only discovery of otherwise restricted content
-
-### Identity And Social Features
-
-- Better Auth login and signup
-- Profiles, follows, mentions, notifications, and live SSE badge updates
-- Profile visibility and messaging privacy controls
-
-### Messaging
-
-- Inbox and group chat flows
-- Live chat updates and read tracking
-- Soft-deleted message tombstones
-- Admin message hiding
-
-### Moderation And Admin
-
-- Quarry admins and moderators with separate capabilities
-- Pending-review queues and moderation history
-- Quarry history actions for reversing restrictions, extending durations, intensifying punishment, and escalating users to instance admins
-- Per-user posting restrictions
-- Query archive/delete rules
-- Global admin reports, user management, and instance-wide moderation history
-
-## Scripts
+## Main Commands
 
 ```bash
 npm run dev
@@ -60,44 +39,41 @@ npm run sessions:cleanup
 npm run sessions:watch
 ```
 
-Useful shortcuts:
+## Environment And Local Config
 
-- `npm run dev`: start the app with Turbopack
-- `npm run verify`: run build, Jest in-band, and Playwright in sequence
-- `npm run sessions:cleanup`: remove expired Better Auth sessions
+At minimum, local app runtime expects `DATABASE_URL` in `mindquarry/.env`.
 
-Authenticated Playwright coverage uses `e2e/global.setup.ts` and `e2e/auth.shared.ts`. When the repo root `.env` provides `test_user`, `test_password`, and `test_email`, the setup will provision or sign in that user automatically before browser tests run.
-
-The Playwright suite also includes a home-feed visibility regression that creates a members-only quarry and query via the browser, then verifies the anonymous `/` feed does not surface that private content.
-
-For the dedicated test guide, see [docs/testing/README.md](docs/testing/README.md).
-
-## Environment And Config
-
-The app expects `DATABASE_URL` and reads additional app-level behavior from `mq_config.toml`.
-
-`mq_config.toml` currently controls:
+The app also reads `mq_config.toml` for:
 
 - feed sizing
-- search batch sizes
-- rate limits
+- search limits
+- rate-limit budgets
 - notification polling
 - cookie notice text
-- query-view timing windows
+- unique query-view timing
 
-Depending on the deployment environment, Better Auth may also require the usual auth-related environment variables.
+Playwright reads seeded browser-test credentials from the repository-root `.env` file via `test_user`, `test_password`, and `test_email`.
 
-## Folder Guide
+## Testing Notes
 
-- `src/app/`: App Router pages, layouts, and route handlers
-- `src/components/`: shared UI, shell, and editor controls
-- `src/lib/`: auth, database, moderation, search, and integration helpers
-- `public/`: static assets
-- `scripts/`: maintenance and local helper scripts
+- `npm run verify` is the preferred app-level pre-merge check.
+- Playwright authenticated setup is handled in `e2e/global.setup.ts`.
+- If the moderator/member/outsider seeded accounts are missing, run `postgres/test_admin.sql` before browser coverage.
+- The app still logs a Next.js warning if the surrounding shell exports a non-standard `NODE_ENV`; that warning is environmental rather than an app failure.
+
+For day-to-day testing commands and workflow guidance, see [docs/testing/README.md](docs/testing/README.md).
+
+## Related Docs
+
+- Local bootstrap: [docs/getting-started/README.md](docs/getting-started/README.md)
+- Testing: [docs/testing/README.md](docs/testing/README.md)
+- Security review: [../sec-readme.md](../sec-readme.md)
+- Postgres setup: [../postgres/README.md](../postgres/README.md)
+- Database ERD: [../postgres/ERD.md](../postgres/ERD.md)
+- Branding assets: [../branding/README.md](../branding/README.md)
 
 ## Notes
 
-- The repo includes a local `.npmrc` so installs remain consistent.
-- Session cleanup is handled with Node scripts rather than PostgreSQL scheduler extensions such as `pg_cron`.
-- Search gracefully falls back when optional search functions or newer visibility columns are missing from an older local database.
-- Password reset is intentionally not claimed as implemented yet; the settings page only reserves space for that future flow.
+- Session cleanup is handled in Node rather than PostgreSQL scheduler extensions such as `pg_cron`.
+- Search includes fallbacks for older local databases that do not yet have every newer visibility or validation column.
+- Password reset is currently implemented as authenticated password change plus admin-issued temporary reset; a full self-service forgot-password flow is still future work.

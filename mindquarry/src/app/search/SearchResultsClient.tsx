@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 import { VoteControls } from "@/components/vote-controls";
+import { getDiscoveryAccessDecoration } from "@/lib/discoveryAccess";
 import { getRichTextPreview } from "@/lib/utils";
 import type { SearchPage, SearchQueryResult, SearchQuarryResult, SearchResponse, SearchScope, SearchUserResult } from "@/lib/search";
 
@@ -41,35 +42,8 @@ function hasAnyResults(state: SearchResponse | null) {
     return Boolean(state && (state.users.items.length > 0 || state.quarries.items.length > 0 || state.queries.items.length > 0));
 }
 
-const ACCESS_DECORATION: Record<string, { card: string; label: string; badge: string; badgeClassName: string }> = {
-    public: {
-        card: "border-zinc-400/70 bg-zinc-500/[0.035] shadow-[inset_0_0_0_1px_rgba(161,161,170,0.18)]",
-        label: "Visible to everyone",
-        badge: "Public",
-        badgeClassName: "border-zinc-400/70 bg-zinc-500/10 text-zinc-700 dark:text-zinc-300",
-    },
-    authenticated: {
-        card: "border-slate-200 bg-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.92)] dark:border-slate-100/80 dark:bg-slate-50/5",
-        label: "Visible to signed-in users",
-        badge: "Signed-in",
-        badgeClassName: "border-slate-300 bg-white text-slate-700 dark:border-slate-200/80 dark:bg-slate-100/10 dark:text-slate-100",
-    },
-    members: {
-        card: "border-sky-500/80 bg-sky-500/[0.055] shadow-[inset_0_0_0_1px_rgba(14,165,233,0.34),0_10px_26px_-20px_rgba(14,165,233,0.85)]",
-        label: "Visible by quarry membership",
-        badge: "Members",
-        badgeClassName: "border-sky-500/70 bg-sky-500/12 text-sky-700 dark:text-sky-300",
-    },
-    admin: {
-        card: "border-red-500/80 bg-red-500/[0.05] shadow-[inset_0_0_0_1px_rgba(239,68,68,0.4),0_10px_26px_-20px_rgba(239,68,68,0.9)]",
-        label: "Visible because you are an instance admin",
-        badge: "Admin Only",
-        badgeClassName: "border-red-500/70 bg-red-500/12 text-red-700 dark:text-red-300",
-    },
-};
-
 function getAccessDecoration(accessLevel: string) {
-    return ACCESS_DECORATION[accessLevel] || ACCESS_DECORATION.public;
+    return getDiscoveryAccessDecoration((accessLevel || "public") as Parameters<typeof getDiscoveryAccessDecoration>[0]);
 }
 
 export function SearchResultsClient({ initialQuery, voteQueryAction }: SearchResultsClientProps) {
@@ -234,10 +208,11 @@ export function SearchResultsClient({ initialQuery, voteQueryAction }: SearchRes
             {results && hasAnyResults(results) && (
                 <div className="rounded-[24px] border border-border/70 bg-muted/20 px-4 py-4 text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
                     <span className="mr-3">Edge legend</span>
-                    <span className="mr-3 inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-zinc-400" /> Everyone</span>
-                    <span className="mr-3 inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-white ring-1 ring-zinc-300" /> Signed-in</span>
-                    <span className="mr-3 inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-sky-500" /> Membership</span>
-                    <span className="inline-flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-red-500" /> Admin</span>
+                    <span className="mr-3 inline-flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${getAccessDecoration("public").swatchClassName}`} /> Internet</span>
+                    <span className="mr-3 inline-flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${getAccessDecoration("authenticated").swatchClassName}`} /> Signed-in</span>
+                    <span className="mr-3 inline-flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${getAccessDecoration("members").swatchClassName}`} /> Quarry member</span>
+                    <span className="mr-3 inline-flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${getAccessDecoration("staff").swatchClassName}`} /> Quarry staff</span>
+                    <span className="inline-flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${getAccessDecoration("admin").swatchClassName}`} /> Instance admin</span>
                 </div>
             )}
 

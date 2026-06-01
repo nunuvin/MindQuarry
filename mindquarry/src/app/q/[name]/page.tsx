@@ -13,6 +13,7 @@ import { canViewQuarry, getQuarryVisibility } from "@/lib/visibility";
 import { getQueryTagMap } from "@/lib/tags";
 import { canAdministerQuarry, canModerateQuarry } from "@/lib/moderation";
 import { isGlobalAdmin } from "@/lib/admin";
+import { getDiscoveryAccessDecoration, resolveQueryDiscoveryAccessLevel } from "@/lib/discoveryAccess";
 
 export default async function QuarryPage({
     params,
@@ -53,7 +54,7 @@ export default async function QuarryPage({
         return (
             <div className="page-shell">
                 <div className="soft-panel p-12 text-center">
-                    <h1 className="font-display text-3xl font-semibold tracking-tight text-red-500">Private Community</h1>
+                    <h1 className="font-display text-3xl font-semibold tracking-tight text-red-500">Members-only Quarry</h1>
                     <p className="mt-4 text-muted-foreground">This Quarry is restricted. You must be a member to view its contents or participate.</p>
                 </div>
             </div>
@@ -80,7 +81,7 @@ export default async function QuarryPage({
         .leftJoin("query_views", "query_views.query_id", "queries.id")
         .select((eb) => [
             "queries.id", "queries.title", "queries.body", "queries.score",
-            "queries.accepted_answer_id", "queries.created_at", "queries.user_id as author_id", "user.name", "user.displayUsername", "user.username",
+            "queries.accepted_answer_id", "queries.created_at", "queries.user_id as author_id", "queries.is_hidden", "user.name", "user.displayUsername", "user.username",
             eb.fn.coalesce("query_views.views", sql<number>`0`).as("views"),
             "queries.validation_status",
             "queries.is_archived",
@@ -94,13 +95,19 @@ export default async function QuarryPage({
                 .as("first_answer_body")
         ])
         .where("quarry_id", "=", quarry.id)
-        .where("is_hidden", "=", false)
-        .where("queries.validation_status", "=", "approved")
         .orderBy("created_at", "desc")
         .execute();
 
+    const visibleQueries = queries.filter((query) => {
+        if (viewerIsGlobalAdmin || canModerate) {
+            return true;
+        }
+
+        return !query.is_hidden && query.validation_status === "approved";
+    });
+
     const authorIds = Array.from(new Set(
-        queries
+        visibleQueries
             .map((entry) => entry.author_id)
             .filter((authorId): authorId is string => Boolean(authorId)),
     ));
@@ -113,7 +120,24 @@ export default async function QuarryPage({
         : [];
     const authorRoleMap = new Map(authorRoles.map((entry) => [entry.user_id, entry.role]));
 
-    const queryTagMap = await getQueryTagMap(queries.map((entry) => entry.id));
+    const queryTagMap = await getQueryTagMap(visibleQueries.map((entry) => entry.id));
+
+    const decoratedQueries = visibleQueries.map((query) => {
+        const accessLevel = resolveQueryDiscoveryAccessLevel({
+            visibility: quarry.visibility,
+            viewerIsMember: Boolean(quarryRole),
+            viewerQuarryRole: quarryRole,
+            isHidden: query.is_hidden,
+            validationStatus: query.validation_status,
+            viewerIsGlobalAdmin,
+        }) || "public";
+
+        return {
+            ...query,
+            accessLevel,
+            decoration: getDiscoveryAccessDecoration(accessLevel),
+        };
+    });
 
     return (
         <div className="page-shell">
@@ -154,8 +178,8 @@ export default async function QuarryPage({
             </section>
 
             <div className="space-y-6">
-                {queries.map(q => (
-                    <article key={q.id} className="soft-card relative flex gap-4 p-5">
+                {decoratedQueries.map(q => (
+                    <article key={q.id} data-access-level={q.accessLevel} className={`soft-card relative flex gap-4 p-5 ${q.decoration.card}`} title={q.decoration.label}>
                         {q.score !== null && q.score <= -5 && (
                             <div className="absolute inset-0 z-10 flex items-center justify-center rounded-[20px] bg-muted/88 backdrop-blur-sm font-semibold text-red-600">
                                 Content minimized due to low score. Click to reveal.
@@ -176,9 +200,12 @@ export default async function QuarryPage({
                             )}
                         </div>
                         <div className="min-w-0 flex-1">
-                            <Link href={`/q/${quarry.name}/query/${q.id}`} className="block text-xl font-semibold leading-tight text-balance hover:text-sky-600">
-                                {q.title}
-                            </Link>
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                <Link href={`/q/${quarry.name}/query/${q.id}`} className="block text-xl font-semibold leading-tight text-balance hover:text-sky-600">
+                                    {q.title}
+                                </Link>
+                                <span className={`rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] ${q.decoration.badgeClassName}`}>{q.decoration.badge}</span>
+                            </div>
                             {(queryTagMap.get(q.id) || []).length > 0 && (
                                 <div className="mt-3 flex flex-wrap gap-2">
                                     {(queryTagMap.get(q.id) || []).map((tag) => (
@@ -188,8 +215,12 @@ export default async function QuarryPage({
                                     ))}
                                 </div>
                             )}
+                            <div className="mt-3 flex flex-wrap gap-2">
+                                {q.validation_status !== "approved" && <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Pending Review</span>}
+                                {q.is_hidden && <span className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs font-semibold text-red-600">Hidden</span>}
+                            </div>
                             {getRichTextPreview(q.body || q.first_answer_body || "") && (
-                                <p className="mt-3 line-clamp-3 break-words text-sm leading-7 text-muted-foreground">
+                                <p className="mt-3 line-clamp-3 wrap-break-word text-sm leading-7 text-muted-foreground">
                                     {getRichTextPreview(q.body || q.first_answer_body || "")}
                                 </p>
                             )}
@@ -207,7 +238,7 @@ export default async function QuarryPage({
                     </article>
                 ))}
 
-                {queries.length === 0 && (
+                {decoratedQueries.length === 0 && (
                     <div className="rounded-[20px] border border-dashed border-border/80 bg-card/50 p-12 text-center font-semibold text-muted-foreground">
                         No queries here yet. Be the first to ask!
                     </div>

@@ -24,6 +24,7 @@ import { getAvailableTagsForQuarry, getQueryTagMap, replaceTagsForQuery } from "
 import { canAdministerQuarry, canModerateQuarry, getEffectivePostingPolicy, shouldReviewAnswer } from "@/lib/moderation";
 import { deleteAnswerByAuthor, deleteQuery, setQueryArchived, updateAnswerByAuthor, updateQueryByAuthor } from "@/lib/content";
 import { isGlobalAdmin } from "@/lib/admin";
+import { getDiscoveryAccessDecoration, resolveQueryDiscoveryAccessLevel } from "@/lib/discoveryAccess";
 import { ChevronDown, ChevronUp, Ellipsis } from "lucide-react";
 
 type SubmitAnswerResult = {
@@ -73,7 +74,7 @@ export default async function QueryDiscussionPage({
         return (
             <div className="page-shell">
                 <div className="soft-panel p-12 text-center">
-                    <h1 className="font-display text-3xl font-semibold tracking-tight text-red-500">Private Community</h1>
+                    <h1 className="font-display text-3xl font-semibold tracking-tight text-red-500">Members-only Quarry</h1>
                     <p className="mt-4 text-muted-foreground">This Quarry is restricted. You must be a member to view its contents or participate.</p>
                 </div>
             </div>
@@ -93,19 +94,28 @@ export default async function QueryDiscussionPage({
         .leftJoin("query_views", "query_views.query_id", "queries.id")
         .select((eb) => [
             "queries.id", "queries.title", "queries.body", "queries.score",
-            "queries.accepted_answer_id", "queries.created_at", "queries.user_id as author_id", "queries.validation_status", "queries.is_archived", "user.name", "user.displayUsername", "user.username",
+            "queries.accepted_answer_id", "queries.created_at", "queries.user_id as author_id", "queries.validation_status", "queries.is_hidden", "queries.is_archived", "user.name", "user.displayUsername", "user.username",
             eb.fn.coalesce("query_views.views", sql<number>`0`).as("views")
         ])
         .where("queries.id", "=", resolvedParams.id)
         .where("queries.quarry_id", "=", quarry.id)
-        .where("is_hidden", "=", false)
         .executeTakeFirst();
 
     if (!query) return notFound();
 
-    if (query.validation_status !== "approved" && !canModerate && session?.user?.id !== query.author_id) {
+    if ((query.is_hidden || query.validation_status !== "approved") && !canModerate && !viewerIsGlobalAdmin && session?.user?.id !== query.author_id) {
         return notFound();
     }
+
+    const queryAccessLevel = resolveQueryDiscoveryAccessLevel({
+        visibility: quarry.visibility,
+        viewerIsMember: Boolean(quarryRole),
+        viewerQuarryRole: quarryRole,
+        isHidden: query.is_hidden,
+        validationStatus: query.validation_status,
+        viewerIsGlobalAdmin,
+    }) || "public";
+    const queryDecoration = getDiscoveryAccessDecoration(queryAccessLevel);
 
     const queryTagMap = await getQueryTagMap([query.id]);
     const queryTags = queryTagMap.get(query.id) || [];
@@ -117,14 +127,20 @@ export default async function QueryDiscussionPage({
         .leftJoin("user", "user.id", "answers.user_id")
         .select([
             "answers.id", "answers.body", "answers.score", "answers.parent_answer_id",
-            "answers.created_at", "answers.user_id as author_id", "user.name", "user.displayUsername", "user.username"
+            "answers.created_at", "answers.user_id as author_id", "answers.validation_status", "answers.is_hidden", "user.name", "user.displayUsername", "user.username"
         ])
         .where("query_id", "=", query.id)
-        .where("is_hidden", "=", false)
-        .where("answers.validation_status", "=", "approved")
         .orderBy("score", "desc")
         .orderBy("created_at", "asc")
         .execute();
+
+    const visibleAnswers = answers.filter((answer) => {
+        if (viewerIsGlobalAdmin || canModerate) {
+            return true;
+        }
+
+        return !answer.is_hidden && answer.validation_status === "approved";
+    });
 
     const followedUsernames = session?.user?.id
         ? await db.selectFrom("follows")
@@ -138,12 +154,12 @@ export default async function QueryDiscussionPage({
     const mentionSuggestions = Array.from(new Set([
         ...followedUsernames.map((row) => row.username),
         query.username,
-        ...answers.map((answer) => answer.username),
+        ...visibleAnswers.map((answer) => answer.username),
         "all",
     ].filter((username): username is string => Boolean(username))));
 
     const authorIds = Array.from(new Set(
-        [query.author_id, ...answers.map((answer) => answer.author_id)]
+        [query.author_id, ...visibleAnswers.map((answer) => answer.author_id)]
             .filter((authorId): authorId is string => Boolean(authorId)),
     ));
     const authorRoles = authorIds.length > 0
@@ -505,112 +521,127 @@ export default async function QueryDiscussionPage({
     const buildQuotedReply = (body: string | null) => `<blockquote>${body || "<p></p>"}</blockquote><p></p>`;
 
     const renderAnswers = (parentId: string | null = null, depth = 0) => {
-        const filtered = answers.filter(a => a.parent_answer_id === parentId);
+        const filtered = visibleAnswers.filter(a => a.parent_answer_id === parentId);
         if (filtered.length === 0) return null;
 
         return (
             <div className={`space-y-4 ${depth > 0 ? "ml-6 border-l border-border/70 pl-4" : "mt-8"}`}>
-                {filtered.map(a => (
-                    <article key={a.id} id={`answer-${a.id}`} className="soft-card p-5">
-                        <input type="checkbox" id={`collapse-${a.id}`} className="peer hidden" />
-                        <div className="flex gap-4">
-                            <div className="min-w-14.5 rounded-[18px] border border-border/70 bg-muted/30 p-2">
-                                <VoteControls score={a.score} action={voteAnswer} fields={{ answer_id: a.id }} compact />
-                                {query.accepted_answer_id === a.id && (
-                                    <div className="mt-2 rounded-full border border-green-500/40 bg-green-500/10 px-2 py-1 text-center text-xs font-semibold text-green-600">Accepted</div>
-                                )}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                                    <div className="min-w-0 space-y-1.5">
-                                        <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground">
-                                            <span className="max-w-full wrap-break-word">{a.displayUsername || a.username || a.name}</span>
-                                            <RoleBadges quarryRole={authorRoleMap.get(a.author_id || "") || null} />
-                                        </div>
-                                        <div className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                                            {a.created_at ? new Date(a.created_at).toLocaleDateString() : ''}
-                                        </div>
-                                    </div>
-                                    <div className="flex gap-2">
-                                        <CopyLinkButton answerId={a.id} />
-                                        <details className="relative">
-                                            <summary className="soft-button inline-flex cursor-pointer list-none rounded-full px-3 py-1 text-xs" aria-label="Answer actions">
-                                                <Ellipsis className="h-4 w-4" />
-                                            </summary>
-                                            <div className="absolute right-0 top-10 z-20 w-[min(22rem,80vw)] rounded-3xl border border-border/70 bg-card p-4 shadow-lg">
-                                                <div className="space-y-3 text-sm">
-                                                    {session?.user && !query.is_archived && (
-                                                        <details>
-                                                            <summary className="cursor-pointer font-semibold text-sky-600 hover:underline">Reply / Quote</summary>
-                                                            <div className="mt-4">
-                                                                <SubmitAnswerForm
-                                                                    parentId={a.id}
-                                                                    defaultBody={buildQuotedReply(a.body)}
-                                                                    submitAction={submitAnswer}
-                                                                    mentionSuggestions={mentionSuggestions}
-                                                                />
-                                                            </div>
-                                                        </details>
-                                                    )}
-                                                    <Link href={`/q/${quarry.name}/query/${query.id}/report?answerId=${a.id}`} className="block font-semibold text-red-500 hover:underline">
-                                                        Report Answer
-                                                    </Link>
-                                                    {session?.user?.id === a.author_id && (
-                                                        <details>
-                                                            <summary className="cursor-pointer font-semibold text-sky-600 hover:underline">Edit Answer</summary>
-                                                            <div className="mt-4 space-y-4">
-                                                                <SubmitAnswerForm
-                                                                    defaultBody={a.body || ""}
-                                                                    submitAction={editAnswer}
-                                                                    hiddenFields={{ answer_id: a.id }}
-                                                                    submitLabel="Save Answer"
-                                                                    submittingLabel="Saving..."
-                                                                    resetOnSuccess={false}
-                                                                    mentionSuggestions={mentionSuggestions}
-                                                                />
-                                                                <form action={deleteAnswer}>
-                                                                    <input type="hidden" name="answer_id" value={a.id} />
-                                                                    <button type="submit" className="text-xs font-bold uppercase tracking-[0.16em] text-red-500 hover:underline">
-                                                                        Delete Answer
-                                                                    </button>
-                                                                </form>
-                                                            </div>
-                                                        </details>
-                                                    )}
-                                                    {session?.user?.id === query.author_id && (
-                                                        <form action={acceptAnswer}>
-                                                            <input type="hidden" name="answer_id" value={a.id} />
-                                                            <button type="submit" className="cursor-pointer font-semibold text-green-600 hover:underline">
-                                                                {query.accepted_answer_id === a.id ? "Unaccept" : "Accept"}
-                                                            </button>
-                                                        </form>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        </details>
-                                    </div>
-                                </div>
+                {filtered.map(a => {
+                    const answerAccessLevel = resolveQueryDiscoveryAccessLevel({
+                        visibility: quarry.visibility,
+                        viewerIsMember: Boolean(quarryRole),
+                        viewerQuarryRole: quarryRole,
+                        isHidden: a.is_hidden,
+                        validationStatus: a.validation_status,
+                        viewerIsGlobalAdmin,
+                    }) || "public";
+                    const answerDecoration = getDiscoveryAccessDecoration(answerAccessLevel);
 
-                                <div className="peer-checked:hidden">
-                                    <div className="text-sm">
-                                        <TipTapRenderer content={a.body || ""} />
-                                    </div>
+                    return (
+                        <article key={a.id} id={`answer-${a.id}`} data-access-level={answerAccessLevel} className={`soft-card p-5 ${answerDecoration.card}`} title={answerDecoration.label}>
+                            <input type="checkbox" id={`collapse-${a.id}`} className="peer hidden" />
+                            <div className="flex gap-4">
+                                <div className="min-w-14.5 rounded-[18px] border border-border/70 bg-muted/30 p-2">
+                                    <VoteControls score={a.score} action={voteAnswer} fields={{ answer_id: a.id }} compact />
+                                    {query.accepted_answer_id === a.id && (
+                                        <div className="mt-2 rounded-full border border-green-500/40 bg-green-500/10 px-2 py-1 text-center text-xs font-semibold text-green-600">Accepted</div>
+                                    )}
                                 </div>
-                                {answers.some((child) => child.parent_answer_id === a.id) && (
-                                    <div className="ml-6 mt-4">
-                                        <label htmlFor={`collapse-${a.id}`} className="soft-button inline-flex cursor-pointer rounded-full px-3 py-1 text-xs" aria-label="Toggle response thread">
-                                            <ChevronUp className="h-4 w-4 peer-checked:hidden" />
-                                            <ChevronDown className="hidden h-4 w-4 peer-checked:block" />
-                                        </label>
+                                <div className="flex-1 min-w-0">
+                                    <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                                        <div className="min-w-0 space-y-1.5">
+                                            <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-foreground">
+                                                <span className="max-w-full wrap-break-word">{a.displayUsername || a.username || a.name}</span>
+                                                <RoleBadges quarryRole={authorRoleMap.get(a.author_id || "") || null} />
+                                                <span className={`rounded-full border px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] ${answerDecoration.badgeClassName}`}>{answerDecoration.badge}</span>
+                                                {a.validation_status !== "approved" && <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-amber-700 dark:text-amber-300">Pending Review</span>}
+                                                {a.is_hidden && <span className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-red-600">Hidden</span>}
+                                            </div>
+                                            <div className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                                                {a.created_at ? new Date(a.created_at).toLocaleDateString() : ''}
+                                            </div>
+                                        </div>
+                                        <div className="flex gap-2">
+                                            <CopyLinkButton answerId={a.id} />
+                                            <details className="relative">
+                                                <summary className="soft-button inline-flex cursor-pointer list-none rounded-full px-3 py-1 text-xs" aria-label="Answer actions">
+                                                    <Ellipsis className="h-4 w-4" />
+                                                </summary>
+                                                <div className="absolute right-0 top-10 z-20 w-[min(22rem,80vw)] rounded-3xl border border-border/70 bg-card p-4 shadow-lg">
+                                                    <div className="space-y-3 text-sm">
+                                                        {session?.user && !query.is_archived && (
+                                                            <details>
+                                                                <summary className="cursor-pointer font-semibold text-sky-600 hover:underline">Reply / Quote</summary>
+                                                                <div className="mt-4">
+                                                                    <SubmitAnswerForm
+                                                                        parentId={a.id}
+                                                                        defaultBody={buildQuotedReply(a.body)}
+                                                                        submitAction={submitAnswer}
+                                                                        mentionSuggestions={mentionSuggestions}
+                                                                    />
+                                                                </div>
+                                                            </details>
+                                                        )}
+                                                        <Link href={`/q/${quarry.name}/query/${query.id}/report?answerId=${a.id}`} className="block font-semibold text-red-500 hover:underline">
+                                                            Report Answer
+                                                        </Link>
+                                                        {session?.user?.id === a.author_id && (
+                                                            <details>
+                                                                <summary className="cursor-pointer font-semibold text-sky-600 hover:underline">Edit Answer</summary>
+                                                                <div className="mt-4 space-y-4">
+                                                                    <SubmitAnswerForm
+                                                                        defaultBody={a.body || ""}
+                                                                        submitAction={editAnswer}
+                                                                        hiddenFields={{ answer_id: a.id }}
+                                                                        submitLabel="Save Answer"
+                                                                        submittingLabel="Saving..."
+                                                                        resetOnSuccess={false}
+                                                                        mentionSuggestions={mentionSuggestions}
+                                                                    />
+                                                                    <form action={deleteAnswer}>
+                                                                        <input type="hidden" name="answer_id" value={a.id} />
+                                                                        <button type="submit" className="text-xs font-bold uppercase tracking-[0.16em] text-red-500 hover:underline">
+                                                                            Delete Answer
+                                                                        </button>
+                                                                    </form>
+                                                                </div>
+                                                            </details>
+                                                        )}
+                                                        {session?.user?.id === query.author_id && (
+                                                            <form action={acceptAnswer}>
+                                                                <input type="hidden" name="answer_id" value={a.id} />
+                                                                <button type="submit" className="cursor-pointer font-semibold text-green-600 hover:underline">
+                                                                    {query.accepted_answer_id === a.id ? "Unaccept" : "Accept"}
+                                                                </button>
+                                                            </form>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                            </details>
+                                        </div>
                                     </div>
-                                )}
+
+                                    <div className="peer-checked:hidden">
+                                        <div className="text-sm">
+                                            <TipTapRenderer content={a.body || ""} />
+                                        </div>
+                                    </div>
+                                    {visibleAnswers.some((child) => child.parent_answer_id === a.id) && (
+                                        <div className="ml-6 mt-4">
+                                            <label htmlFor={`collapse-${a.id}`} className="soft-button inline-flex cursor-pointer rounded-full px-3 py-1 text-xs" aria-label="Toggle response thread">
+                                                <ChevronUp className="h-4 w-4 peer-checked:hidden" />
+                                                <ChevronDown className="hidden h-4 w-4 peer-checked:block" />
+                                            </label>
+                                        </div>
+                                    )}
+                                </div>
                             </div>
-                        </div>
-                        <div className="peer-checked:hidden">
-                            {renderAnswers(a.id, depth + 1)}
-                        </div>
-                    </article>
-                ))}
+                            <div className="peer-checked:hidden">
+                                {renderAnswers(a.id, depth + 1)}
+                            </div>
+                        </article>
+                    );
+                })}
             </div>
         );
     };
@@ -619,7 +650,7 @@ export default async function QueryDiscussionPage({
         <div className="page-shell max-w-5xl">
             <Link href={`/q/${quarry.name}`} className="soft-button mb-4 gap-2 rounded-full px-4 py-2">&larr; Back to q/{quarry.name}</Link>
 
-            <section className="soft-panel relative flex gap-6 p-6 sm:p-8">
+            <section data-access-level={queryAccessLevel} className={`soft-panel relative flex gap-6 p-6 sm:p-8 ${queryDecoration.card}`} title={queryDecoration.label}>
                 {query.score !== null && query.score <= MindQuarryConfig.FORUM.MIN_SCORE_VISIBILITY && (
                     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center rounded-3xl bg-muted/95 backdrop-blur-md text-red-600">
                         <span className="mb-4 text-xl font-semibold uppercase tracking-[0.14em]">Hidden due to low score ({MindQuarryConfig.FORUM.MIN_SCORE_VISIBILITY} or below)</span>
@@ -638,8 +669,10 @@ export default async function QueryDiscussionPage({
                         <div>
                             <h1 className="font-display text-3xl font-semibold tracking-tight text-balance">{query.title}</h1>
                             <div className="mt-3 flex flex-wrap gap-2">
+                                <span className={`rounded-full border px-3 py-1 text-xs font-semibold uppercase tracking-[0.16em] ${queryDecoration.badgeClassName}`}>{queryDecoration.badge}</span>
                                 {query.is_archived && <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Archived</span>}
                                 {query.validation_status !== "approved" && <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-700 dark:text-amber-300">Pending Review</span>}
+                                {query.is_hidden && <span className="rounded-full border border-red-500/40 bg-red-500/10 px-3 py-1 text-xs font-semibold text-red-600">Hidden</span>}
                             </div>
                         </div>
                         <div className="flex items-center gap-3 self-start">
@@ -732,7 +765,7 @@ export default async function QueryDiscussionPage({
                 </div>
             </section>
 
-            <h2 className="font-display mt-12 border-b border-border/70 pb-3 text-2xl font-semibold tracking-tight">{answers.length} Answers</h2>
+            <h2 className="font-display mt-12 border-b border-border/70 pb-3 text-2xl font-semibold tracking-tight">{visibleAnswers.length} Answers</h2>
 
             {renderAnswers()}
 

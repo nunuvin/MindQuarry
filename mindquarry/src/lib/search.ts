@@ -4,11 +4,16 @@ import { sql } from "kysely";
 
 import { MindQuarryConfig } from "./config";
 import { db } from "./db";
+import {
+    type DiscoveryAccessLevel,
+    resolveQueryDiscoveryAccessLevel,
+    resolveQuarryDiscoveryAccessLevel,
+} from "./discoveryAccess";
 
 export type SearchScope = "all" | "users" | "quarries" | "queries";
 export type SearchSection = "users" | "quarries" | "queries";
 export type SearchMode = "initial" | "more";
-export type SearchResultAccess = "public" | "authenticated" | "members" | "admin";
+export type SearchResultAccess = DiscoveryAccessLevel;
 
 export type SearchUserResult = {
     id: string;
@@ -179,25 +184,15 @@ function normalizeProfileVisibility(visibility?: string | null) {
 export function resolveQuarrySearchAccessLevel(options: {
     visibility?: string | null;
     isMember?: boolean;
+    viewerQuarryRole?: string | null;
     viewerIsGlobalAdmin?: boolean;
 }) {
-    const visibility = normalizeQuarryVisibility(options.visibility);
-
-    if (visibility === "members") {
-        if (options.isMember) {
-            return "members" satisfies SearchResultAccess;
-        }
-
-        if (options.viewerIsGlobalAdmin) {
-            return "admin" satisfies SearchResultAccess;
-        }
-    }
-
-    if (visibility === "authenticated") {
-        return "authenticated" satisfies SearchResultAccess;
-    }
-
-    return "public" satisfies SearchResultAccess;
+    return resolveQuarryDiscoveryAccessLevel({
+        visibility: normalizeQuarryVisibility(options.visibility),
+        viewerIsMember: options.isMember,
+        viewerQuarryRole: options.viewerQuarryRole,
+        viewerIsGlobalAdmin: options.viewerIsGlobalAdmin,
+    }) satisfies SearchResultAccess;
 }
 
 export function resolveUserSearchAccessLevel(options: {
@@ -229,21 +224,21 @@ export function resolveUserSearchAccessLevel(options: {
 export function resolveQuerySearchAccessLevel(options: {
     visibility?: string | null;
     isMember?: boolean;
+    viewerQuarryRole?: string | null;
     isHidden?: boolean | null;
     validationStatus?: string | null;
     viewerIsGlobalAdmin?: boolean;
 }) {
-    const requiresAdminOverride = Boolean(options.isHidden) || Boolean(options.validationStatus && options.validationStatus !== "approved");
-
-    if (requiresAdminOverride) {
-        return options.viewerIsGlobalAdmin ? "admin" satisfies SearchResultAccess : null;
-    }
-
-    return resolveQuarrySearchAccessLevel({
-        visibility: options.visibility,
-        isMember: options.isMember,
+    const resolved = resolveQueryDiscoveryAccessLevel({
+        visibility: normalizeQuarryVisibility(options.visibility),
+        viewerIsMember: options.isMember,
+        viewerQuarryRole: options.viewerQuarryRole,
+        isHidden: options.isHidden,
+        validationStatus: options.validationStatus,
         viewerIsGlobalAdmin: options.viewerIsGlobalAdmin,
     });
+
+    return resolved ? resolved satisfies SearchResultAccess : null;
 }
 
 function stripWrappingQuotes(value: string) {
@@ -433,6 +428,13 @@ async function searchQuarries(term: string, offset: number, limit: number, viewe
                 "quarries.description",
                 "quarries.visibility",
                 buildQuarryMembershipExpression(viewerId).as("viewer_is_member"),
+                sql<string | null>`(
+                    select qm.role
+                    from mq_public.quarry_members qm
+                    where qm.quarry_id = ${sql.ref("quarries.id")}
+                      and qm.user_id = ${viewerId || null}
+                    limit 1
+                )`.as("viewer_quarry_role"),
             ])
             .where(buildQuarryAccessCondition(viewerId, viewerIsGlobalAdmin))
             .where(sql<boolean>`unaccent(lower(coalesce(${sql.ref("quarries.name")}, ''))) like unaccent(lower(${`%${term}%`}))`)
@@ -455,6 +457,7 @@ async function searchQuarries(term: string, offset: number, limit: number, viewe
                 accessLevel: resolveQuarrySearchAccessLevel({
                     visibility: item.visibility,
                     isMember: Boolean(item.viewer_is_member),
+                    viewerQuarryRole: item.viewer_quarry_role,
                     viewerIsGlobalAdmin,
                 }),
             })),
@@ -477,6 +480,13 @@ async function searchQuarries(term: string, offset: number, limit: number, viewe
                     "quarries.description",
                     "quarries.visibility",
                     buildQuarryMembershipExpression(viewerId).as("viewer_is_member"),
+                    sql<string | null>`(
+                        select qm.role
+                        from mq_public.quarry_members qm
+                        where qm.quarry_id = ${sql.ref("quarries.id")}
+                          and qm.user_id = ${viewerId || null}
+                        limit 1
+                    )`.as("viewer_quarry_role"),
                 ])
                 .where(buildQuarryAccessCondition(viewerId, viewerIsGlobalAdmin))
                 .where(sql<boolean>`lower(coalesce(${sql.ref("quarries.name")}, '')) like lower(${`%${term}%`})`)
@@ -494,6 +504,7 @@ async function searchQuarries(term: string, offset: number, limit: number, viewe
                     accessLevel: resolveQuarrySearchAccessLevel({
                         visibility: item.visibility,
                         isMember: Boolean(item.viewer_is_member),
+                        viewerQuarryRole: item.viewer_quarry_role,
                         viewerIsGlobalAdmin,
                     }),
                 })),
@@ -668,6 +679,13 @@ async function searchQueriesWithoutValidationStatus(term: string, offset: number
                 "quarries.name as quarry_name",
                 "quarries.visibility as quarry_visibility",
                 buildQuarryMembershipExpression(viewerId).as("viewer_is_member"),
+                sql<string | null>`(
+                                        select qm.role
+                                        from mq_public.quarry_members qm
+                                        where qm.quarry_id = ${sql.ref("quarries.id")}
+                                            and qm.user_id = ${viewerId || null}
+                                        limit 1
+                                )`.as("viewer_quarry_role"),
                 eb.selectFrom("answers")
                     .select("answers.body")
                     .whereRef("answers.query_id", "=", "queries.id")
@@ -713,6 +731,7 @@ async function searchQueriesWithoutValidationStatus(term: string, offset: number
                 accessLevel: resolveQuerySearchAccessLevel({
                     visibility: item.quarry_visibility,
                     isMember: Boolean(item.viewer_is_member),
+                    viewerQuarryRole: item.viewer_quarry_role,
                     isHidden: item.is_hidden,
                     viewerIsGlobalAdmin,
                 }) || "public",
@@ -746,6 +765,13 @@ async function searchQueriesWithoutValidationStatus(term: string, offset: number
                     "quarries.name as quarry_name",
                     "quarries.visibility as quarry_visibility",
                     buildQuarryMembershipExpression(viewerId).as("viewer_is_member"),
+                    sql<string | null>`(
+                                                select qm.role
+                                                from mq_public.quarry_members qm
+                                                where qm.quarry_id = ${sql.ref("quarries.id")}
+                                                    and qm.user_id = ${viewerId || null}
+                                                limit 1
+                                        )`.as("viewer_quarry_role"),
                     eb.selectFrom("answers")
                         .select("answers.body")
                         .whereRef("answers.query_id", "=", "queries.id")
@@ -825,6 +851,13 @@ async function searchQueries(term: string, offset: number, limit: number, viewer
                 "quarries.name as quarry_name",
                 "quarries.visibility as quarry_visibility",
                 buildQuarryMembershipExpression(viewerId).as("viewer_is_member"),
+                sql<string | null>`(
+                                        select qm.role
+                                        from mq_public.quarry_members qm
+                                        where qm.quarry_id = ${sql.ref("quarries.id")}
+                                            and qm.user_id = ${viewerId || null}
+                                        limit 1
+                                )`.as("viewer_quarry_role"),
                 eb.selectFrom("answers")
                     .select("answers.body")
                     .whereRef("answers.query_id", "=", "queries.id")
@@ -872,6 +905,7 @@ async function searchQueries(term: string, offset: number, limit: number, viewer
                 accessLevel: resolveQuerySearchAccessLevel({
                     visibility: item.quarry_visibility,
                     isMember: Boolean(item.viewer_is_member),
+                    viewerQuarryRole: item.viewer_quarry_role,
                     isHidden: item.is_hidden,
                     validationStatus: item.validation_status,
                     viewerIsGlobalAdmin,
@@ -911,6 +945,13 @@ async function searchQueries(term: string, offset: number, limit: number, viewer
                     "quarries.name as quarry_name",
                     "quarries.visibility as quarry_visibility",
                     buildQuarryMembershipExpression(viewerId).as("viewer_is_member"),
+                    sql<string | null>`(
+                                                select qm.role
+                                                from mq_public.quarry_members qm
+                                                where qm.quarry_id = ${sql.ref("quarries.id")}
+                                                    and qm.user_id = ${viewerId || null}
+                                                limit 1
+                                        )`.as("viewer_quarry_role"),
                     eb.selectFrom("answers")
                         .select("answers.body")
                         .whereRef("answers.query_id", "=", "queries.id")
@@ -954,6 +995,7 @@ async function searchQueries(term: string, offset: number, limit: number, viewer
                     accessLevel: resolveQuerySearchAccessLevel({
                         visibility: item.quarry_visibility,
                         isMember: Boolean(item.viewer_is_member),
+                        viewerQuarryRole: item.viewer_quarry_role,
                         isHidden: item.is_hidden,
                         validationStatus: item.validation_status,
                         viewerIsGlobalAdmin,

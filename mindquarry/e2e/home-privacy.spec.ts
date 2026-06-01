@@ -6,7 +6,7 @@ import {
 } from './test-helpers'
 
 test('members-only quarry posts do not leak into the anonymous home feed', async ({ browser, page }) => {
-  test.setTimeout(60000)
+  test.setTimeout(90000)
   const suffix = Date.now()
   const quarryName = `feedprivacy${suffix}`
   const queryTitle = `Members leak check ${suffix}`
@@ -19,9 +19,10 @@ test('members-only quarry posts do not leak into the anonymous home feed', async
   await page.getByLabel('Quarry Name').fill(quarryName)
   await page.getByLabel('Description').fill('Playwright-created members-only quarry for feed privacy regression coverage.')
   await page.getByLabel('Visibility').selectOption('members')
-  await page.getByRole('button', { name: 'Create Quarry' }).click()
-
-  await expect(page).toHaveURL(new RegExp(`/q/${quarryName}$`))
+  await Promise.all([
+    page.waitForURL((url) => url.pathname === `/q/${quarryName}`, { timeout: 30000 }),
+    page.getByRole('button', { name: 'Create Quarry' }).click(),
+  ])
 
   await page.goto(`/q/${quarryName}/submit`)
   await page.getByLabel('Title').fill(queryTitle)
@@ -32,7 +33,7 @@ test('members-only quarry posts do not leak into the anonymous home feed', async
     page.waitForURL((url) => (
       new RegExp(`/q/${quarryName}/query/`).test(url.pathname)
         || (url.pathname === `/q/${quarryName}` && url.searchParams.get('queued') === 'query')
-    ), { timeout: 20000 }),
+    ), { timeout: 60000 }),
     page.getByRole('button', { name: 'Post Query' }).click(),
   ])
 

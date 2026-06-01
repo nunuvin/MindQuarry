@@ -1,34 +1,103 @@
-# MindQuarry Security Architecture
+# MindQuarry Security Review
 
-This document details the security mitigations put in place across the MindQuarry codebase.
+This document summarizes the current security posture of MindQuarry, what was checked in the latest pass, and which residual risks still matter.
 
-## 1. Database & Persistence
-- **Schema Separation**: Sensitive user identity info is isolated inside the `mqauth` schema (maintained by Better-Auth). The primary application runs in the `mq_public` schema. If a SQL vulnerability ever affected a forum route, attackers cannot trivially perform cross-schema joins to access password hashes or sessions.
-- **ORM (Kysely)**: All queries are executed using `Kysely`, which translates commands into natively parameterized PostgreSQL queries preventing SQL Injection outright.
+## Final Security Pass Summary
 
-## 2. Authorization (IDOR & RBAC)
-- **IDOR Protection**: All server actions executing `UPDATE` or `DELETE` perform explicit checks mapping the authenticated `session.user.id` to the requested target.
-  - E.g., Moderation endpoints require a query against `quarry_members` to ensure the session holds `role='admin'` for the target `quarry_id`.
-- **Global Administrator Mapping**: Defined natively via `first_admin_user_id` inside site settings and the extensible `mq_public.global_admins` table.
+Current result: no new critical or high-severity issues were identified in the latest review of the implemented Q&A, moderation, search, messaging, and notification flows.
 
-## 3. Server-Side Execution & Data Boundaries
-- **Server Actions**: Mutations (Form submittals, upvoting) utilize strict Server Actions. Data is extracted via `formData.get()`, bypassing traditional API endpoints which are historically vulnerable to CSRF.
-- **DTOs / Payload Stripping**: Server-to-Client transfers intentionally strip down data arrays using `.select(["queries.id", "queries.title" ...])` instead of executing blanket `SELECT *` inside Server Components. This prevents RSC Payload Leakage.
+The strongest controls in the current codebase are:
 
-## 4. XSS (Cross Site Scripting) Mitigation
-- **DOM Injection**: By default, React/Next.js sanitizes JSX string interpolation.
-- **Rich Text Content**: For formatting queries and answers, the system utilizes **TipTap**. During ingestion and rendering, raw HTML is strictly sanitized using `isomorphic-dompurify`. Content rendered via `dangerouslySetInnerHTML` is only ever parsed through DOMPurify first.
+- parameterized SQL through Kysely
+- schema separation between auth data and app data
+- server-side authorization for mutations and restricted reads
+- DOMPurify-backed rich-text sanitization
+- route and action throttling for sensitive write paths
+- protected-target moderation rules for quarry staff and instance admins
 
-## 5. Network Abuse & Rate Limiting
-- **Throttling**: MindQuarry utilizes a sliding-window in-memory map limit (`src/lib/rateLimit.ts`) enforcing constraints on highly destructive server actions:
-  - Max 5 queries per minute.
-  - Max 10 answers per minute.
-  - Max 3 new DM initiations per minute.
-  - Max 20 messages per minute.
-- **Next.js Headers**: Custom Security Headers configured in `next.config.ts`:
-  - `Content-Security-Policy`: Blocks execution of external non-whitelisted scripts or objects.
-  - `Strict-Transport-Security`: Enforces TLS caching.
-  - `X-Frame-Options`: Set to `DENY` preventing clickjacking.
+The main remaining risks are operational rather than immediate code exploits: shared rate limiting across multiple instances, continued pressure-testing of complex access-control combinations, and keeping security headers aligned with any future frontend expansion.
 
-## 6. Open Redirects
-- Target parameters passed to native `redirect()` commands execute strictly against relative paths (e.g., `/q/...`) built securely utilizing parameters grabbed directly from Postgres inserts or lookups, rather than echoing unvalidated client inputs.
+## 1. Database And Persistence
+
+- **Schema separation**: auth identity data lives in `mqauth`, while product data lives in `mq_public`. That does not replace authorization checks, but it reduces accidental blast radius when working on content queries and joins.
+- **Parameterized queries**: app-side reads and writes use Kysely, which emits parameterized PostgreSQL queries and materially reduces SQL injection risk.
+- **Deleted-user sentinel**: account deletion reassigns authored content to the sentinel user instead of leaving dangling ownership or encouraging ad hoc cleanup logic.
+- **Search-path hardening**: app connections explicitly use `search_path=mq_public,mqauth`, which keeps table resolution stable across environments.
+
+## 2. Authorization And Access Control
+
+- **Server-side permissions are authoritative**: visibility badges explain why content is visible, but the actual access rules are enforced by server-side queries and permission checks.
+- **IDOR protection**: server actions that mutate user, content, chat, or moderation state validate the authenticated actor against the target record or target scope.
+- **Global admin derivation**: instance-admin capability is driven by `site_settings.first_admin_user_id` plus `mq_public.global_admins`, not by trusting a client-visible role label alone.
+- **Protected moderation targets**: quarry staff cannot punish equal-or-higher quarry staff, and instance admins cannot punish other instance admins.
+- **Discovery parity**: search results, feed aggregation, quarry listings, and thread views all now flow through the same access-reason model, which reduces the risk of one surface leaking restricted content while another stays correct.
+
+## 3. Content Safety And XSS Controls
+
+- **Rich-text sanitization**: content from TipTap is sanitized with `isomorphic-dompurify` before rendering through `dangerouslySetInnerHTML`.
+- **Default React escaping**: plain string interpolation continues to benefit from React’s default escaping behavior.
+- **Structured rendering boundaries**: server components and route handlers typically select only the fields needed for a given surface instead of forwarding wide records to the client.
+
+## 4. Messaging, Notifications, And Reporting
+
+- **Message authorization**: conversation membership is checked before sending, reading, or mutating chat state.
+- **Recipient notifications**: direct and group message notifications are now created for non-sender participants, using the same notification infrastructure as other activity.
+- **Read and stream boundaries**: chat stream and read routes remain conversation-scoped rather than globally queryable.
+- **Report context capture**: chat and content reports store snapshots and previews so moderation context does not depend on untrusted later edits.
+
+## 5. Abuse Mitigation
+
+- **Sliding-window throttling**: `src/lib/rateLimit.ts` currently limits high-value writes such as new queries, answers, new direct-message starts, message sends, report actions, and moderation mutations.
+- **Moderation budgets**: quarry-scoped moderation and instance-admin actions share aligned mutation budgets, reducing the chance that the admin surface becomes the unthrottled bypass.
+- **Residual risk**: the limiter is still process-local memory. That is acceptable for local development and smaller single-process deployments, but it is not enough for horizontally scaled or highly elastic deployments.
+
+## 6. Transport And Browser Protections
+
+`next.config.ts` configures security headers including:
+
+- `Content-Security-Policy`
+- `Strict-Transport-Security`
+- `X-Frame-Options`
+
+Those controls reduce exposure to injected remote scripts, clickjacking, and insecure transport downgrade in deployed environments that terminate TLS correctly.
+
+## 7. Open Redirect And Input Handling Notes
+
+- Redirect targets are derived from server-known route shapes and database results rather than blindly replaying user-supplied URLs.
+- The app relies on route params, validated form data, and lookup-backed identifiers rather than trusting arbitrary client payloads for privileged mutations.
+
+## 8. Residual Risks And Follow-Ups
+
+- Move rate limiting to a shared backend such as Redis for multi-instance deployments.
+- Keep adding integration coverage around visibility, moderation escalation, and reporting flows as those are the most permission-dense parts of the product.
+- Revisit CSP allowances whenever richer frontend integrations or third-party embeds are added.
+- Continue treating browser-access control regressions as Playwright concerns, not only unit-test concerns.
+
+## 9. Recommended Security QA Commands
+
+From `mindquarry/`:
+
+```bash
+npm run build
+npm test -- --runInBand
+npm run test:e2e
+npm run verify
+```
+
+For focused review of recent high-sensitivity areas, the most useful current suites are:
+
+- `__tests__/moderation.test.ts`
+- `__tests__/notifications.test.ts`
+- `__tests__/messaging.test.tsx`
+- `e2e/discovery-access.spec.ts`
+- `e2e/home-privacy.spec.ts`
+- `e2e/notifications-live.spec.ts`
+
+## Related Docs
+
+- Repository overview: [README.md](README.md)
+- App overview: [mindquarry/README.md](mindquarry/README.md)
+- Getting started: [mindquarry/docs/getting-started/README.md](mindquarry/docs/getting-started/README.md)
+- Testing: [mindquarry/docs/testing/README.md](mindquarry/docs/testing/README.md)
+- PostgreSQL notes: [postgres/README.md](postgres/README.md)
+- Database ERD: [postgres/ERD.md](postgres/ERD.md)

@@ -72,6 +72,8 @@ export default async function AdminHistoryPage({
             return { tone: "sky", message: "Moderation action intensified." };
         case "invalid":
             return { tone: "red", message: "That moderation action could not be updated." };
+        case "protected-target":
+            return { tone: "red", message: "Instance admins cannot intensify or extend actions against protected staff targets." };
         default:
             return null;
         }
@@ -143,6 +145,10 @@ export default async function AdminHistoryPage({
         });
 
         if (!result.ok) {
+            if (result.error === "protected-target") {
+                redirect("/admin/history?status=protected-target");
+            }
+
             redirect("/admin/history?status=invalid");
         }
 
@@ -169,6 +175,10 @@ export default async function AdminHistoryPage({
         });
 
         if (!result.ok) {
+            if (result.error === "protected-target") {
+                redirect("/admin/history?status=protected-target");
+            }
+
             redirect("/admin/history?status=invalid");
         }
 

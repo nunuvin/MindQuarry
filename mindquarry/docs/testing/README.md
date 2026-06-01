@@ -1,16 +1,14 @@
 # Testing MindQuarry
 
-This guide covers the practical day-to-day commands for validating MindQuarry with Jest and Playwright.
+This guide covers the practical commands and repo-specific setup for validating MindQuarry with Jest and Playwright.
 
 ## Test Stack
 
-MindQuarry currently uses:
-
-- Jest for unit, component, helper, and route-handler coverage
+- Jest for unit, helper, route-handler, and component coverage
 - Playwright for browser-level end-to-end checks
 - `npm run verify` for the full build + Jest + Playwright pass
 
-## Common Commands
+## Fast Command Reference
 
 Run all Jest tests in-band:
 
@@ -19,7 +17,7 @@ cd mindquarry
 npm test -- --runInBand
 ```
 
-Run Jest in watch mode while iterating:
+Run Jest in watch mode:
 
 ```bash
 npm run test:watch
@@ -28,50 +26,68 @@ npm run test:watch
 Run one Jest file:
 
 ```bash
-npm test -- --runInBand __tests__/chat-client.test.tsx
+npm test -- --runInBand __tests__/notifications.test.ts
 ```
 
-Collect coverage:
+Collect Jest coverage:
 
 ```bash
 npm run test:coverage
 ```
 
-Run the Playwright suite:
+Run all Playwright coverage:
 
 ```bash
 npm run test:e2e
 ```
 
-Run one Playwright spec directly:
+Run one Playwright spec:
 
 ```bash
-npx playwright test e2e/search.spec.ts
+npx playwright test e2e/notifications-live.spec.ts
 ```
 
-Run the authenticated route smoke directly:
-
-```bash
-npx playwright test e2e/authenticated-routes.spec.ts
-```
-
-Run the complete verification chain:
+Run the full verification chain:
 
 ```bash
 npm run verify
 ```
 
+## Recommended Workflow
+
+1. Run the smallest relevant Jest file for the logic you changed.
+2. Add or update Playwright only when the browser behavior itself matters.
+3. Finish with `npm run verify` before closing a feature pass.
+
+## Playwright Prerequisites
+
+Playwright authenticated setup reads credentials from the repository-root `.env` file, not `mindquarry/.env`.
+
+Required keys:
+
+```env
+test_user=playwright
+test_password=Playwright_1
+test_email=playwright@example.com
+```
+
+`e2e/global.setup.ts` uses those values to provision or sign in the admin test user and then derives the moderator, member, and outsider accounts automatically.
+
+If the seeded moderator, member, and outsider accounts are missing in the database, run:
+
+```bash
+psql -U your_postgres_user -d mindquarry_db -f postgres/test_admin.sql
+```
+
 ## Coverage Notes
 
-`npm run test:coverage` writes coverage output using Jest’s configured reporters.
-
-The HTML report is available under:
+`npm run test:coverage` writes the HTML report to:
 
 ```text
 mindquarry/coverage/lcov-report/index.html
 ```
 
-This is the fastest way to inspect under-tested areas after a feature pass.
+Use that report after a feature pass to find under-tested helpers, route handlers, or page states.
 
 ## When To Use Which Tool
 
@@ -79,17 +95,18 @@ Use Jest for:
 
 - helper logic
 - route handlers
+- server-side permission checks
 - component rendering and interaction
-- regression coverage for small UI states
+- focused regressions around search, moderation, notifications, mentions, or messaging logic
 
 Use Playwright for:
 
 - auth flows
 - navigation shell behavior
 - route-to-route interactions
-- browser-only behavior that depends on the real app runtime
-- authenticated route smoke once the seeded local test account is available
-- privacy regressions where the test should create real quarries, posts, or memberships before asserting what anonymous users can and cannot see
+- browser-only behaviors that depend on the real app runtime
+- privacy and access-control regressions
+- live updates such as notification badges, chat refresh, or role-gated UI surfaces
 
 ## Useful Playwright Commands
 
@@ -99,13 +116,13 @@ Run headed:
 npx playwright test --headed
 ```
 
-Open the Playwright HTML report after a run:
+Open the HTML report:
 
 ```bash
 npx playwright show-report
 ```
 
-Open a trace captured by a failed run:
+Open a failure trace:
 
 ```bash
 npx playwright show-trace path/to/trace.zip
@@ -113,10 +130,18 @@ npx playwright show-trace path/to/trace.zip
 
 ## Repo-Specific Notes
 
-- Jest route and auth tests rely on the polyfills configured in `jest.env.ts` and `jest.setup.ts`.
-- Playwright global setup reads `test_user`, `test_password`, and `test_email` from the repository root `.env`. If the account is missing, the setup creates it through Better Auth before saving storage state in `playwright/.auth/user.json`.
-- The local signup page can enforce stronger UI-only password rules than the API bootstrap path. For browser auth coverage, prefer the seeded `.env` account instead of relying on manual signup steps.
+- Jest auth and route tests rely on the polyfills configured in `jest.env.ts` and `jest.setup.ts`.
+- The local signup page can enforce stronger UI-level password rules than the bootstrap API path. For browser auth coverage, prefer the seeded `.env` account instead of manual signup.
 - Playwright may print a Next.js warning if the surrounding shell exports a non-standard `NODE_ENV`. That warning is environmental and does not by itself mean the suite failed.
-- If you extend messaging, mentions, notifications, or admin features, add Jest coverage for the interaction and permission logic first, then add Playwright smoke coverage for the route entry points that expose the same browser behavior.
-- For visibility bugs such as feed leaks, prefer Playwright tests that create their own members-only quarry and query before checking the anonymous feed. That catches aggregation regressions better than relying on pre-existing local seed data.
+- Visibility bugs are best caught with Playwright specs that create their own restricted quarry and query data before checking anonymous or outsider views.
+- Messaging and notification changes should generally add both focused Jest coverage and at least one Playwright check for the user-visible route behavior.
 - `npm run verify` is the preferred pre-merge check because it catches build issues that Jest alone will miss.
+
+## Related Docs
+
+- Repository overview: [../../../README.md](../../../README.md)
+- App overview: [../../README.md](../../README.md)
+- Getting started: [../getting-started/README.md](../getting-started/README.md)
+- PostgreSQL notes: [../../../postgres/README.md](../../../postgres/README.md)
+- Database ERD: [../../../postgres/ERD.md](../../../postgres/ERD.md)
+- Security review: [../../../sec-readme.md](../../../sec-readme.md)

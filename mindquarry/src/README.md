@@ -29,3 +29,10 @@ The most mature areas of the codebase are:
 - visibility-aware search and notification flows
 
 For more detail, see the README files inside each of the three main subfolders.
+
+## Related Docs
+
+- App overview: [../README.md](../README.md)
+- Repository overview: [../../README.md](../../README.md)
+- PostgreSQL notes: [../../postgres/README.md](../../postgres/README.md)
+- Database ERD: [../../postgres/ERD.md](../../postgres/ERD.md)

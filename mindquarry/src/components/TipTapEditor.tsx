@@ -6,7 +6,7 @@ import Link from '@tiptap/extension-link'
 import Placeholder from '@tiptap/extension-placeholder'
 import DOMPurify from 'isomorphic-dompurify'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bold, Code2, Heading2, Italic, Link2, List, ListOrdered, Quote, Redo2, Undo2, Unlink } from 'lucide-react'
+import { Bold, Code2, Heading2, Italic, Link2, List, ListOrdered, Quote, Redo2, SmilePlus, Undo2, Unlink } from 'lucide-react'
 
 type TiptapEditorInstance = NonNullable<ReturnType<typeof useEditor>>
 
@@ -16,6 +16,13 @@ type ActiveMentionState = {
     query: string;
     suggestions: string[];
 }
+
+const EMOJI_CHOICES = [
+    '😀', '😁', '😂', '🤣', '😊', '😍', '🥳', '🤔', '😅', '😭',
+    '😎', '🤝', '👏', '🙌', '👍', '👎', '👀', '🔥', '✨', '🎉',
+    '🚀', '✅', '❌', '⚠️', '💡', '📌', '🧠', '🛠️', '💬', '📣',
+    '❤️', '💙', '💚', '🖤', '⭐', '🌍', '📚', '🧪', '🐛', '🔒',
+]
 
 export function TipTapEditor({
     name,
@@ -40,6 +47,7 @@ export function TipTapEditor({
     const [htmlValue, setHtmlValue] = useState(initialContent)
     const [activeMention, setActiveMention] = useState<ActiveMentionState | null>(null)
     const [activeMentionIndex, setActiveMentionIndex] = useState(0)
+    const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false)
     const activeMentionRef = useRef<ActiveMentionState | null>(null)
     const activeMentionIndexRef = useRef(0)
 
@@ -225,6 +233,24 @@ export function TipTapEditor({
         updateActiveMention(editor)
     }, [editor, mentionSuggestions, updateActiveMention])
 
+    useEffect(() => {
+        if (!isEmojiPickerOpen) {
+            return
+        }
+
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setIsEmojiPickerOpen(false)
+            }
+        }
+
+        document.addEventListener('keydown', handleKeyDown)
+
+        return () => {
+            document.removeEventListener('keydown', handleKeyDown)
+        }
+    }, [isEmojiPickerOpen])
+
     // Prevent hydration mismatch
     if (!editor) {
         return null
@@ -251,9 +277,24 @@ export function TipTapEditor({
         editor.chain().focus().extendMarkRange('link').setLink({ href: normalizedHref }).run()
     }
 
+    const handleEmojiInsert = (emoji: string) => {
+        editor.chain().focus().insertContent(emoji).run()
+    }
+
     return (
         <div className="overflow-hidden rounded-3xl border border-border/70 bg-card/88 shadow-sm transition duration-200 focus-within:border-sky-400/70 focus-within:shadow-[0_0_0_4px_rgba(14,165,233,0.12)]">
             <div className="flex flex-wrap gap-2 border-b border-border/70 bg-muted/30 px-3 py-3">
+                <button
+                    type="button"
+                    aria-label="Insert Emoji"
+                    aria-expanded={isEmojiPickerOpen}
+                    aria-controls={`${name}-emoji-picker`}
+                    title="Insert Emoji"
+                    onClick={() => setIsEmojiPickerOpen((currentState) => !currentState)}
+                    className={toolbarButtonClassName}
+                >
+                    <SmilePlus className={`h-4 w-4 ${isEmojiPickerOpen ? 'text-sky-500' : ''}`} />
+                </button>
                 <button type="button" aria-label="Bold" title="Bold" onClick={() => editor.chain().focus().toggleBold().run()} className={toolbarButtonClassName}>
                     <Bold className={`h-4 w-4 ${editor.isActive('bold') ? 'text-sky-500' : ''}`} />
                 </button>
@@ -290,7 +331,34 @@ export function TipTapEditor({
                     </button>
                 </div>
             </div>
-            <div className="px-4 py-4">
+            <div className={`relative px-4 py-4 ${isEmojiPickerOpen ? 'pt-28' : ''}`}>
+                {isEmojiPickerOpen && (
+                    <div id={`${name}-emoji-picker`} className="absolute inset-x-0 top-0 z-10 border-b border-border/70 bg-muted/95 px-3 py-3 shadow-sm backdrop-blur">
+                        <div className="mb-2 flex items-center justify-between gap-3">
+                            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">Quick emoji</p>
+                            <p className="text-[11px] font-medium text-muted-foreground">Scroll sideways for more</p>
+                        </div>
+                        <div className="overflow-x-auto pb-1" data-testid="emoji-toolbar-scroll">
+                            <div className="flex min-w-max gap-2">
+                                {EMOJI_CHOICES.map((emoji) => (
+                                    <button
+                                        key={emoji}
+                                        type="button"
+                                        aria-label={`Insert ${emoji}`}
+                                        title={`Insert ${emoji}`}
+                                        onMouseDown={(event) => {
+                                            event.preventDefault()
+                                            handleEmojiInsert(emoji)
+                                        }}
+                                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-border/70 bg-card/90 text-xl transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-400/60 hover:text-foreground"
+                                    >
+                                        <span aria-hidden="true">{emoji}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                )}
                 <EditorContent editor={editor} aria-label={placeholder} />
             </div>
             {activeMention && (

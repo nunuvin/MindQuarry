@@ -8,13 +8,23 @@ import { MODERATION_ACTION_BAN, MODERATION_ACTION_REVIEW, MODERATION_ACTION_SILE
 import { generateUUID, richTextToPlainText } from "@/lib/utils";
 import { escalateReportsToInstance } from "@/lib/reports";
 import { isGlobalAdmin } from "@/lib/admin";
+import { isRateLimited } from "@/lib/rateLimit";
+import { MindQuarryConfig } from "@/lib/config";
+import { SecurityRateLimits } from "@/lib/security";
 
-export default async function QuarryModQueuePage({ params }: { params: Promise<{ name: string }> }) {
+export default async function QuarryModQueuePage({
+    params,
+    searchParams,
+}: {
+    params: Promise<{ name: string }>;
+    searchParams?: Promise<{ status?: string }>;
+}) {
     const rawHeaders = await headers();
     const session = await auth.api.getSession({ headers: rawHeaders });
     if (!session?.user) redirect("/login");
 
     const resolvedParams = await params;
+    const resolvedSearchParams = searchParams ? await searchParams : {};
     const quarry = await db.selectFrom("quarries").selectAll().where("name", "=", resolvedParams.name).executeTakeFirst();
     if (!quarry) return notFound();
     const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
@@ -28,6 +38,17 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
             </div>
         );
     }
+
+    const statusMessage = (() => {
+        switch (resolvedSearchParams.status) {
+        case "protected-target":
+            return { tone: "red", message: "You cannot moderate an equal or higher quarry staff role, and instance admins are protected." };
+        case "invalid-duration":
+            return { tone: "red", message: "That moderation duration was not valid." };
+        default:
+            return null;
+        }
+    })();
 
     const reports = await db.selectFrom("user_reports")
         .leftJoin("user as reporter", "reporter.id", "user_reports.reporter_id")
@@ -116,6 +137,7 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
         const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canModerateQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `dismiss_quarry_report:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const id = formData.get("id") as string;
         await db.updateTable("user_reports").set({ status: "dismissed" }).where("id", "=", id).execute();
@@ -139,6 +161,7 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
         const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canModerateQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `hide_quarry_item:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const targetId = formData.get("target_id") as string;
         const targetType = formData.get("target_type") as string;
@@ -171,6 +194,7 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
         const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canModerateQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `escalate_quarry_report:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const targetId = formData.get("target_id") as string;
         const targetType = formData.get("target_type") as string;
@@ -202,6 +226,7 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
         const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canModerateQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `approve_quarry_item:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const targetId = formData.get("target_id") as string;
         const targetType = formData.get("target_type") as string;
@@ -240,6 +265,7 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
         const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canModerateQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `queue_quarry_restriction:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const targetUserId = formData.get("user_id") as string;
         const actionType = (formData.get("action_type") as string) || MODERATION_ACTION_REVIEW;
@@ -247,7 +273,7 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
         const purgeQueue = formData.get("purge_queue") === "on";
         if (!targetUserId || !actionType) return;
 
-        await applyModerationAction({
+        const result = await applyModerationAction({
             actorUserId: session.user.id,
             targetUserId,
             quarryId: quarry!.id,
@@ -257,6 +283,14 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
             adminNotes: purgeQueue ? "Applied from quarry queue with purge." : "Applied from quarry queue.",
             purgeQueue,
         });
+
+        if (!result.ok) {
+            if (result.error === "protected-target") {
+                redirect(`/q/${quarry!.name}/mod/queue?status=protected-target`);
+            }
+
+            redirect(`/q/${quarry!.name}/mod/queue?status=invalid-duration`);
+        }
 
         await db.insertInto("mod_actions").values({
             id: generateUUID(),
@@ -284,6 +318,14 @@ export default async function QuarryModQueuePage({ params }: { params: Promise<{
                     </div>
                     <Link href={`/q/${quarry.name}/mod/history`} className="soft-button rounded-full px-4 py-2">View History</Link>
                 </div>
+
+                {statusMessage && (
+                    <div className={statusMessage.tone === "red"
+                        ? "mb-6 rounded-[20px] border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm font-semibold text-red-600"
+                        : "mb-6 rounded-[20px] border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-sm font-semibold text-sky-700 dark:text-sky-300"}>
+                        {statusMessage.message}
+                    </div>
+                )}
 
                 <div className="space-y-8">
                     {(pendingQueries.length > 0 || pendingAnswers.length > 0) && (

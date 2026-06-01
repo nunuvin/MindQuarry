@@ -18,6 +18,9 @@ import {
 import { generateUUID } from "@/lib/utils";
 import { isGlobalAdmin } from "@/lib/admin";
 import { escalateModeratedUserToInstance } from "@/lib/reports";
+import { isRateLimited } from "@/lib/rateLimit";
+import { MindQuarryConfig } from "@/lib/config";
+import { SecurityRateLimits } from "@/lib/security";
 
 function getSeverityButtonLabel(actionType: string | null, durationInput: string | null) {
     const nextAction = getNextModerationActionType(actionType);
@@ -79,6 +82,8 @@ export default async function QuarryModHistoryPage({
             return { tone: "sky", message: "The user was escalated to instance admins." };
         case "invalid":
             return { tone: "red", message: "That moderation action could not be updated." };
+        case "protected-target":
+            return { tone: "red", message: "You cannot intensify or extend actions against protected quarry staff or instance admins." };
         default:
             return null;
         }
@@ -173,6 +178,7 @@ export default async function QuarryModHistoryPage({
         const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canModerateQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `revert_hidden_quarry_content:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const id = formData.get("id") as string;
         const targetType = formData.get("target_type") as string;
@@ -203,6 +209,7 @@ export default async function QuarryModHistoryPage({
         const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canModerateQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `reverse_quarry_restriction:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const actionId = (formData.get("action_id") as string) || "";
         if (!actionId) {
@@ -223,6 +230,7 @@ export default async function QuarryModHistoryPage({
         const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canModerateQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `extend_quarry_restriction:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const actionId = (formData.get("action_id") as string) || "";
         const result = await extendModerationAction({
@@ -232,6 +240,10 @@ export default async function QuarryModHistoryPage({
         });
 
         if (!result.ok) {
+            if (result.error === "protected-target") {
+                redirect(`/q/${quarry!.name}/mod/history?status=protected-target`);
+            }
+
             redirect(`/q/${quarry!.name}/mod/history?status=invalid`);
         }
 
@@ -248,6 +260,7 @@ export default async function QuarryModHistoryPage({
         const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canModerateQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `intensify_quarry_restriction:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const actionId = (formData.get("action_id") as string) || "";
         const nextActionType = (formData.get("next_action_type") as string) as ModerationActionType;
@@ -260,6 +273,10 @@ export default async function QuarryModHistoryPage({
         });
 
         if (!result.ok) {
+            if (result.error === "protected-target") {
+                redirect(`/q/${quarry!.name}/mod/history?status=protected-target`);
+            }
+
             redirect(`/q/${quarry!.name}/mod/history?status=invalid`);
         }
 
@@ -276,6 +293,7 @@ export default async function QuarryModHistoryPage({
         const viewerIsGlobalAdmin = await isGlobalAdmin(session.user.id);
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canModerateQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `escalate_quarry_user_to_instance:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const targetUserId = (formData.get("user_id") as string) || "";
         const reason = (formData.get("reason") as string) || `A moderator in q/${quarry!.name} escalated this user for instance review.`;

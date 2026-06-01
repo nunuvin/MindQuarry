@@ -23,3 +23,10 @@
 - Keep these components reusable and product-facing.
 - Avoid moving server-side data loading into this folder.
 - Prefer evolving the current softer UI language instead of introducing unrelated styles.
+
+## Related Docs
+
+- Source overview: [../README.md](../README.md)
+- Route overview: [../app/README.md](../app/README.md)
+- Shared logic overview: [../lib/README.md](../lib/README.md)
+- App overview: [../../README.md](../../README.md)

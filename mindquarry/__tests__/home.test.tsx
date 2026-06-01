@@ -24,10 +24,15 @@ const homeQueryChain = createQueryChain([
     score: 12,
     accepted_answer_id: null,
     created_at: new Date('2026-05-23T10:00:00Z'),
+    is_hidden: false,
+    validation_status: 'approved',
     name: 'Alice',
     displayUsername: 'alice',
     username: 'alice',
     quarry_name: 'javascript',
+    quarry_visibility: 'authenticated',
+    viewer_is_member: false,
+    viewer_quarry_role: null,
     views: 48,
   },
 ])
@@ -74,6 +79,15 @@ describe('Home page', () => {
     render(Component)
 
     expect(screen.getAllByRole('button', { name: 'Upvote' })).toHaveLength(1)
+  })
+
+  it('renders discovery access metadata for feed items', async () => {
+    const Component = await Home({ searchParams: Promise.resolve({}) })
+
+    const { container } = render(Component)
+
+    expect(container.querySelector('[data-access-level="authenticated"]')).toBeTruthy()
+    expect(screen.getByText('Signed-in')).toBeInTheDocument()
   })
 
   it('renders the MindQuarry promo rail', async () => {

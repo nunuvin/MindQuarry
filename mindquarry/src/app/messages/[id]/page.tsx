@@ -11,6 +11,7 @@ import { MindQuarryConfig } from "@/lib/config";
 import { deleteMessageBySender, hideMessage } from "@/lib/content";
 import { isGlobalAdmin } from "@/lib/admin";
 import { normalizeMentionContent } from "@/lib/mentions";
+import { createConversationMessageNotifications, publishNotificationEventsForUsers } from "@/lib/notifications";
 import { deleteConversationForParticipant, resolveValidMessagingUsers, validateMessagingUsername } from "@/lib/messaging";
 import { canSendMessages } from "@/lib/moderation";
 
@@ -146,6 +147,8 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
         const normalizedBody = (await normalizeMentionContent(body, session.user.id)).content;
 
         try {
+            let notificationRecipientIds: string[] = [];
+
             await db.transaction().execute(async (trx) => {
                 await trx.insertInto("messages").values({
                     id: generateUUID(),
@@ -155,9 +158,21 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
                 }).execute();
 
                 await trx.updateTable("conversations").set({ updated_at: new Date() }).where("id", "=", resolvedParams.id).execute();
+
+                notificationRecipientIds = await createConversationMessageNotifications({
+                    actorUserId: session.user.id,
+                    conversationId: resolvedParams.id,
+                    content: normalizedBody,
+                    executor: trx,
+                });
+            });
+
+            await publishNotificationEventsForUsers(notificationRecipientIds).catch((error) => {
+                console.error("Failed to publish message notification events", error);
             });
 
             revalidatePath(`/messages/${resolvedParams.id}`);
+            revalidatePath("/notifications");
             return { ok: true };
         } catch (error) {
             console.error("Failed to send message", error);

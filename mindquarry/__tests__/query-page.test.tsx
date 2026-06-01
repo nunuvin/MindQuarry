@@ -15,7 +15,7 @@ function createChain<T>(result: T, methods: string[] = ['leftJoin', 'select', 'w
   return chain
 }
 
-const quarryChain = createChain({ id: 'quarry-1', name: 'javascript', is_invite_only: false }, ['select', 'where'])
+const quarryChain = createChain({ id: 'quarry-1', name: 'javascript', is_invite_only: false, visibility: 'members', allow_user_tags: true }, ['select', 'where'])
 const quarryMembershipChain = createChain({ role: 'admin' }, ['select', 'where'])
 const authorRolesChain = createChain([
   { user_id: 'user-1', role: 'admin' },
@@ -31,6 +31,9 @@ const queryChain = createChain({
   accepted_answer_id: null,
   created_at: new Date('2026-05-23T10:00:00Z'),
   author_id: 'user-1',
+  validation_status: 'approved',
+  is_hidden: false,
+  is_archived: false,
   name: 'Alice',
   displayUsername: 'alice',
   username: 'alice',
@@ -44,6 +47,8 @@ const answersChain = createChain([
     parent_answer_id: null,
     created_at: new Date('2026-05-23T11:00:00Z'),
     author_id: 'user-2',
+    validation_status: 'approved',
+    is_hidden: false,
     name: 'Bob',
     displayUsername: 'bob',
     username: 'bob',
@@ -120,11 +125,21 @@ jest.mock('@/lib/admin', () => ({
   isGlobalAdmin: jest.fn().mockResolvedValue(false),
 }))
 
+jest.mock('@/lib/visibility', () => ({
+  canViewQuarry: jest.fn().mockResolvedValue({ allowed: true }),
+}))
+
 jest.mock('@/app/q/[name]/query/[id]/CopyLinkButton', () => ({
   CopyLinkButton: ({ answerId }: { answerId: string }) => <button type="button">Copy {answerId}</button>,
 }))
 
 describe('Query discussion page', () => {
+  beforeEach(() => {
+    ;(jest.requireMock('@/lib/db').db.selectFrom as jest.Mock).mockClear()
+    quarryMembershipChain.executeTakeFirst.mockResolvedValue({ role: 'admin' })
+    subscriptionChain.executeTakeFirst.mockResolvedValue(null)
+  })
+
   it('renders the query title', async () => {
     const Component = await QueryDiscussionPage({ params: Promise.resolve({ name: 'javascript', id: 'query-1' }) })
 
@@ -190,5 +205,47 @@ describe('Query discussion page', () => {
 
     expect(screen.getByText('qadmin')).toBeInTheDocument()
     expect(screen.getByText('qmod')).toBeInTheDocument()
+  })
+
+  it('shows staff access badges for hidden review content', async () => {
+    queryChain.executeTakeFirst.mockResolvedValueOnce({
+      id: 'query-1',
+      title: 'How do replies work?',
+      body: '<p>Question body</p>',
+      score: 4,
+      accepted_answer_id: null,
+      created_at: new Date('2026-05-23T10:00:00Z'),
+      author_id: 'user-1',
+      validation_status: 'pending',
+      is_hidden: true,
+      is_archived: false,
+      name: 'Alice',
+      displayUsername: 'alice',
+      username: 'alice',
+      views: 12,
+    })
+    answersChain.execute.mockResolvedValueOnce([
+      {
+        id: 'answer-1',
+        body: '<p>First answer</p>',
+        score: 2,
+        parent_answer_id: null,
+        created_at: new Date('2026-05-23T11:00:00Z'),
+        author_id: 'user-2',
+        validation_status: 'pending',
+        is_hidden: true,
+        name: 'Bob',
+        displayUsername: 'bob',
+        username: 'bob',
+      },
+    ])
+
+    const Component = await QueryDiscussionPage({ params: Promise.resolve({ name: 'javascript', id: 'query-1' }) })
+
+    render(Component)
+
+    expect(screen.getAllByText('Quarry Staff').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('Pending Review').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('Hidden').length).toBeGreaterThanOrEqual(2)
   })
 })

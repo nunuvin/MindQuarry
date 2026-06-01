@@ -26,4 +26,18 @@ describe('SubmitAnswerForm', () => {
 
     await waitFor(() => expect(submitAction).toHaveBeenCalledTimes(1))
   })
+
+  it('accepts emoji-only answers as non-empty content', async () => {
+    const submitAction = jest.fn().mockResolvedValue({ ok: true })
+
+    render(<SubmitAnswerForm submitAction={submitAction} />)
+
+    fireEvent.change(screen.getByLabelText('Answer body'), { target: { value: '<p>😀</p>' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Post Answer' }))
+
+    await waitFor(() => expect(submitAction).toHaveBeenCalledTimes(1))
+
+    const submittedData = submitAction.mock.calls[0][0] as FormData
+    expect(submittedData.get('body')).toBe('<p>😀</p>')
+  })
 })

@@ -19,24 +19,15 @@ export type NotificationInsert = {
     answerId?: string | null;
 };
 
-async function publishNotificationEvents(userIds: string[]) {
-    const uniqueUserIds = Array.from(new Set(userIds.filter(Boolean)));
+type NotificationInsertExecutor = Pick<typeof db, "insertInto">;
+type NotificationQueryExecutor = Pick<typeof db, "selectFrom">;
 
-    if (uniqueUserIds.length === 0) {
-        return;
-    }
-
-    await Promise.all(uniqueUserIds.map((userId) => (
-        sql`select pg_notify('notification_event', ${userId})`.execute(db).catch(() => null)
-    )));
-}
-
-export async function createNotifications(notifications: NotificationInsert[]) {
+async function insertNotifications(executor: NotificationInsertExecutor, notifications: NotificationInsert[]) {
     if (notifications.length === 0) {
         return;
     }
 
-    await db.insertInto("notifications").values(
+    await executor.insertInto("notifications").values(
         notifications.map((notification) => ({
             id: generateUUID(),
             user_id: notification.userId,
@@ -50,8 +41,75 @@ export async function createNotifications(notifications: NotificationInsert[]) {
             answer_id: notification.answerId ?? null,
         }))
     ).execute();
+}
+
+async function publishNotificationEvents(userIds: string[]) {
+    const uniqueUserIds = Array.from(new Set(userIds.filter(Boolean)));
+
+    if (uniqueUserIds.length === 0) {
+        return;
+    }
+
+    await Promise.all(uniqueUserIds.map((userId) => (
+        sql`select pg_notify('notification_event', ${userId})`.execute(db).catch(() => null)
+    )));
+}
+
+export async function createNotifications(notifications: NotificationInsert[]) {
+    await insertNotifications(db, notifications);
 
     await publishNotificationEvents(notifications.map((notification) => notification.userId));
+}
+
+export async function publishNotificationEventsForUsers(userIds: string[]) {
+    await publishNotificationEvents(userIds);
+}
+
+export async function createConversationMessageNotifications(options: {
+    actorUserId: string;
+    conversationId: string;
+    content: string;
+    executor?: NotificationInsertExecutor & NotificationQueryExecutor;
+}) {
+    const executor = options.executor ?? db;
+    const conversation = await executor.selectFrom("conversations")
+        .select(["is_group", "name"])
+        .where("id", "=", options.conversationId)
+        .executeTakeFirst();
+
+    if (!conversation) {
+        return [] as string[];
+    }
+
+    const recipients = await executor.selectFrom("conversation_participants")
+        .select("user_id")
+        .where("conversation_id", "=", options.conversationId)
+        .where("user_id", "!=", options.actorUserId)
+        .execute();
+
+    const recipientIds = recipients
+        .map((participant) => participant.user_id)
+        .filter((userId): userId is string => Boolean(userId));
+
+    if (recipientIds.length === 0) {
+        return [] as string[];
+    }
+
+    const title = conversation.is_group
+        ? `sent a message in ${conversation.name || "Group Chat"}`
+        : "sent you a direct message";
+
+    await insertNotifications(executor, recipientIds.map((recipientId) => ({
+        userId: recipientId,
+        type: "message",
+        actorUserId: options.actorUserId,
+        sourceId: options.conversationId,
+        title,
+        body: getRichTextPreview(options.content, 120),
+        href: `/messages/${options.conversationId}`,
+    })));
+
+    return recipientIds;
 }
 
 export async function notifyGlobalAdmins({

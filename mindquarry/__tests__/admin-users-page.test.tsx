@@ -88,4 +88,16 @@ describe('Admin users page', () => {
     expect(screen.getByText('Temporary password length')).toBeInTheDocument()
     expect(screen.getByText('Founder')).toBeInTheDocument()
   })
+
+  it('renders the protected-target status message', async () => {
+    getSession.mockResolvedValue({ user: { id: 'user-1' } })
+    isGlobalAdmin.mockResolvedValue(true)
+    getSiteSettings.mockResolvedValue({ first_admin_user_id: 'user-1' })
+    listPostingPolicies.mockResolvedValue([])
+
+    const Component = await AdminUsersPage({ searchParams: Promise.resolve({ status: 'protected-target' }) })
+    render(Component)
+
+    expect(screen.getByText('Instance admins cannot moderate protected staff targets.')).toBeInTheDocument()
+  })
 })

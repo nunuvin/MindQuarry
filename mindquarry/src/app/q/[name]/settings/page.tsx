@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { addQuarryTags, getAvailableTagsForQuarry } from "@/lib/tags";
 import { isRateLimited } from "@/lib/rateLimit";
 import { MindQuarryConfig } from "@/lib/config";
+import { SecurityRateLimits } from "@/lib/security";
 import {
     MODERATION_ACTION_BAN,
     MODERATION_ACTION_REVIEW,
@@ -122,6 +123,8 @@ export default async function QuarrySettingsPage({
             return { tone: "red", message: "Enter a username before submitting." };
         case "invalid-duration":
             return { tone: "red", message: "That moderation duration was not valid." };
+        case "protected-target":
+            return { tone: "red", message: "You cannot moderate an equal or higher quarry staff role, and instance admins are protected." };
         default:
             return null;
         }
@@ -189,6 +192,7 @@ export default async function QuarrySettingsPage({
 
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canAdministerQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `save_quarry_role:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const username = ((formData.get("username") as string) || "").trim();
         const role = (formData.get("role") as string) || "member";
@@ -223,6 +227,7 @@ export default async function QuarrySettingsPage({
 
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canAdministerQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `save_quarry_policy:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const username = ((formData.get("username") as string) || "").trim();
         const reviewMode = (formData.get("review_mode") as string) || "none";
@@ -260,6 +265,7 @@ export default async function QuarrySettingsPage({
 
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canAdministerQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `save_quarry_restriction:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const username = ((formData.get("username") as string) || "").trim();
         if (!username) {
@@ -291,6 +297,10 @@ export default async function QuarrySettingsPage({
         });
 
         if (!result.ok) {
+            if (result.error === "protected-target") {
+                redirect(`/q/${quarry!.name}/settings?tab=bans&status=protected-target`);
+            }
+
             redirect(`/q/${quarry!.name}/settings?tab=bans&status=invalid-duration`);
         }
 
@@ -309,6 +319,7 @@ export default async function QuarrySettingsPage({
 
         const membership = await db.selectFrom("quarry_members").selectAll().where("quarry_id", "=", quarry!.id).where("user_id", "=", session.user.id).executeTakeFirst();
         if (!canAdministerQuarry(membership?.role, viewerIsGlobalAdmin)) return;
+        if (isRateLimited(session.user.id, `lift_quarry_restriction:${quarry!.id}`, SecurityRateLimits.ADMIN_MUTATIONS_PER_MIN, MindQuarryConfig.RATE_LIMIT_WINDOW_MS)) return;
 
         const actionId = (formData.get("action_id") as string) || "";
         if (!actionId) {

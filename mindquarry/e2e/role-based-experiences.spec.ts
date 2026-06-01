@@ -75,7 +75,7 @@ test.describe('quarry role experiences', () => {
       await installCookieNoticeBypass(page)
 
       await page.goto('/q/playwright')
-      await expect(page.getByRole('heading', { name: 'Private Community' })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Members-only Quarry' })).toBeVisible()
       await expect(page.getByText('You must be a member to view its contents or participate.')).toBeVisible()
     })
 

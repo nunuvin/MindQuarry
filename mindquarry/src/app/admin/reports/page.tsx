@@ -9,9 +9,14 @@ import { MindQuarryConfig } from "@/lib/config";
 import { SecurityRateLimits } from "@/lib/security";
 import { MODERATION_ACTION_BAN, MODERATION_ACTION_SILENCE, type ModerationActionType, applyModerationAction, countPurgeableModerationQueueItems } from "@/lib/moderation";
 
-export default async function AdminReportsPage() {
+export default async function AdminReportsPage({
+    searchParams,
+}: {
+    searchParams?: Promise<{ status?: string }>;
+}) {
     const rawHeaders = await headers();
     const session = await auth.api.getSession({ headers: rawHeaders });
+    const resolvedSearchParams = searchParams ? await searchParams : {};
 
     if (!session?.user) {
         redirect("/login");
@@ -29,6 +34,17 @@ export default async function AdminReportsPage() {
             </div>
         );
     }
+
+    const statusMessage = (() => {
+        switch (resolvedSearchParams.status) {
+        case "protected-target":
+            return { tone: "red", message: "Instance admins cannot moderate protected staff targets from the reports queue." };
+        case "invalid-duration":
+            return { tone: "red", message: "That moderation duration was not valid." };
+        default:
+            return null;
+        }
+    })();
 
     const reports = await db.selectFrom("user_reports")
         .leftJoin("user as reporter", "reporter.id", "user_reports.reporter_id")
@@ -88,12 +104,7 @@ export default async function AdminReportsPage() {
             return;
         }
 
-        await db.updateTable("user_reports")
-            .set({ status: "actioned" })
-            .where("id", "=", reportId)
-            .execute();
-
-        await applyModerationAction({
+        const result = await applyModerationAction({
             actorUserId: session.user.id,
             targetUserId,
             actionType,
@@ -102,6 +113,19 @@ export default async function AdminReportsPage() {
             adminNotes: purgeQueue ? "Applied from reports queue with purge." : "Applied from reports queue.",
             purgeQueue,
         });
+
+        if (!result.ok) {
+            if (result.error === "protected-target") {
+                redirect("/admin/reports?status=protected-target");
+            }
+
+            redirect("/admin/reports?status=invalid-duration");
+        }
+
+        await db.updateTable("user_reports")
+            .set({ status: "actioned" })
+            .where("id", "=", reportId)
+            .execute();
 
         revalidatePath("/admin/reports");
         revalidatePath("/admin/users");
@@ -122,6 +146,14 @@ export default async function AdminReportsPage() {
                     </div>
                 </div>
             </section>
+
+            {statusMessage && (
+                <section className={statusMessage.tone === "red"
+                    ? "rounded-[20px] border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm font-semibold text-red-600"
+                    : "rounded-[20px] border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-sm font-semibold text-sky-700 dark:text-sky-300"}>
+                    {statusMessage.message}
+                </section>
+            )}
 
             <div className="space-y-6">
                 {reports.map(r => (

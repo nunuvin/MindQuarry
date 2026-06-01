@@ -26,3 +26,11 @@
 - Keep shared rules here instead of scattering them across route files.
 - Keep the TypeScript database contract aligned with the SQL in `postgres/`.
 - Keep this folder free of route-specific presentation code.
+
+## Related Docs
+
+- Source overview: [../README.md](../README.md)
+- Route overview: [../app/README.md](../app/README.md)
+- Components overview: [../components/README.md](../components/README.md)
+- PostgreSQL notes: [../../../postgres/README.md](../../../postgres/README.md)
+- Database ERD: [../../../postgres/ERD.md](../../../postgres/ERD.md)

@@ -1,4 +1,5 @@
 import {
+  createConversationMessageNotifications,
   extractMentionedUsernames,
   getNotificationPageItems,
   getUnreadNotificationCount,
@@ -188,6 +189,71 @@ describe('notifications helpers', () => {
       expect.objectContaining({ user_id: 'user-2', type: 'query_activity', actor_user_id: 'user-1' }),
       expect.objectContaining({ user_id: 'user-3', type: 'query_activity', actor_user_id: 'user-1' }),
       expect.objectContaining({ user_id: 'user-4', type: 'query_activity', actor_user_id: 'user-1' }),
+    ]))
+  })
+
+  it('creates a direct-message notification for the other conversation participant', async () => {
+    const executeConversation = jest.fn().mockResolvedValue({ is_group: false, name: null })
+    const whereConversation = jest.fn(() => ({ executeTakeFirst: executeConversation }))
+    const selectConversation = jest.fn(() => ({ where: whereConversation }))
+
+    const executeRecipients = jest.fn().mockResolvedValue([{ user_id: 'user-2' }])
+    const whereNotActor = jest.fn(() => ({ execute: executeRecipients }))
+    const whereConversationParticipants = jest.fn(() => ({ where: whereNotActor }))
+    const selectParticipants = jest.fn(() => ({ where: whereConversationParticipants }))
+
+    const executeInsert = jest.fn().mockResolvedValue(undefined)
+    const values = jest.fn(() => ({ execute: executeInsert }))
+
+    queueSelectFrom('conversations', () => ({ select: selectConversation }))
+    queueSelectFrom('conversation_participants', () => ({ select: selectParticipants }))
+    insertIntoHandlers.set('notifications', () => ({ values }))
+
+    await expect(createConversationMessageNotifications({
+      actorUserId: 'user-1',
+      conversationId: 'conversation-1',
+      content: '<p>Hello there</p>',
+    })).resolves.toEqual(['user-2'])
+
+    expect(values).toHaveBeenCalledWith([
+      expect.objectContaining({
+        user_id: 'user-2',
+        type: 'message',
+        actor_user_id: 'user-1',
+        source_id: 'conversation-1',
+        title: 'sent you a direct message',
+        body: 'Hello there',
+        href: '/messages/conversation-1',
+      }),
+    ])
+  })
+
+  it('creates group-message notifications for all other participants', async () => {
+    const executeConversation = jest.fn().mockResolvedValue({ is_group: true, name: 'Release Crew' })
+    const whereConversation = jest.fn(() => ({ executeTakeFirst: executeConversation }))
+    const selectConversation = jest.fn(() => ({ where: whereConversation }))
+
+    const executeRecipients = jest.fn().mockResolvedValue([{ user_id: 'user-2' }, { user_id: 'user-3' }])
+    const whereNotActor = jest.fn(() => ({ execute: executeRecipients }))
+    const whereConversationParticipants = jest.fn(() => ({ where: whereNotActor }))
+    const selectParticipants = jest.fn(() => ({ where: whereConversationParticipants }))
+
+    const executeInsert = jest.fn().mockResolvedValue(undefined)
+    const values = jest.fn(() => ({ execute: executeInsert }))
+
+    queueSelectFrom('conversations', () => ({ select: selectConversation }))
+    queueSelectFrom('conversation_participants', () => ({ select: selectParticipants }))
+    insertIntoHandlers.set('notifications', () => ({ values }))
+
+    await expect(createConversationMessageNotifications({
+      actorUserId: 'user-1',
+      conversationId: 'conversation-2',
+      content: '<p>Status update for the launch</p>',
+    })).resolves.toEqual(['user-2', 'user-3'])
+
+    expect(values).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ user_id: 'user-2', type: 'message', title: 'sent a message in Release Crew' }),
+      expect.objectContaining({ user_id: 'user-3', type: 'message', title: 'sent a message in Release Crew' }),
     ]))
   })
 

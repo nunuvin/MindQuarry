@@ -143,6 +143,33 @@ describe('ChatClient', () => {
     expect(sendMessageAction).not.toHaveBeenCalled()
   })
 
+  it('submits emoji-only messages as valid content', async () => {
+    const sendMessageAction = jest.fn().mockResolvedValue({ ok: true })
+
+    render(
+      <ChatClient
+        conversationId="conv-1"
+        displayName="Chat"
+        userId="user-1"
+        isGlobalAdmin={false}
+        messages={[]}
+        sendMessageAction={sendMessageAction}
+        deleteMessageAction={jest.fn().mockResolvedValue({ ok: true })}
+        hideMessageAction={jest.fn().mockResolvedValue({ ok: true })}
+        otherParticipants={[]}
+      />,
+    )
+
+    fireEvent.change(screen.getByLabelText('Message composer'), { target: { value: '<p>😀🔥</p>' } })
+    fireEvent.keyDown(screen.getByLabelText('Message composer'), { key: 'Enter', ctrlKey: true })
+
+    await waitFor(() => expect(sendMessageAction).toHaveBeenCalledTimes(1))
+
+    const submittedData = sendMessageAction.mock.calls[0][0] as FormData
+    expect(submittedData.get('body')).toBe('<p>😀🔥</p>')
+    expect(screen.queryByText('Message cannot be empty.')).not.toBeInTheDocument()
+  })
+
   it('queues failed sends and lets the user discard the pending message', async () => {
     const sendMessageAction = jest.fn().mockResolvedValue({ ok: false, error: 'Temporary failure' })
 
@@ -334,10 +361,57 @@ describe('ChatClient', () => {
     fireEvent.keyDown(screen.getByLabelText('Message composer'), { key: 'Enter' })
 
     expect(sendMessageAction).not.toHaveBeenCalled()
-
     fireEvent.keyDown(screen.getByLabelText('Message composer'), { key: 'Enter', ctrlKey: true })
 
     await waitFor(() => expect(sendMessageAction).toHaveBeenCalledTimes(1))
+  })
+
+  it('keeps group settings collapsed by default and expands them on demand', () => {
+    const { container } = render(
+      <ChatClient
+        conversationId="group-1"
+        displayName="Launch Team"
+        userId="user-1"
+        isGlobalAdmin={false}
+        messages={[]}
+        sendMessageAction={jest.fn().mockResolvedValue({ ok: true })}
+        deleteMessageAction={jest.fn().mockResolvedValue({ ok: true })}
+        hideMessageAction={jest.fn().mockResolvedValue({ ok: true })}
+        otherParticipants={[]}
+        conversationMeta={{
+          isGroup: true,
+          name: 'Launch Team',
+          canManageParticipants: true,
+          followedUsernames: [],
+          participants: [
+            {
+              user_id: 'user-1',
+              role: 'admin',
+              last_read_at: null,
+              name: 'Alice',
+              displayUsername: 'alice',
+              username: 'alice',
+            },
+          ],
+        }}
+        renameConversationAction={jest.fn().mockResolvedValue({ ok: true })}
+        addParticipantsAction={jest.fn().mockResolvedValue({ ok: true })}
+        removeParticipantAction={jest.fn().mockResolvedValue({ ok: true })}
+        validateParticipantUsernameAction={jest.fn().mockResolvedValue({ ok: true, user: { id: 'user-2', username: 'bob', displayUsername: 'bob', name: 'Bob' } })}
+      />,
+    )
+
+    expect(screen.queryByLabelText('Group Name')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand group settings' }))
+
+    expect(screen.getByLabelText('Group Name')).toBeInTheDocument()
+    expect(screen.getByText('Participants')).toBeInTheDocument()
+    expect(container.querySelector('#group-settings-panel')).toBeInTheDocument()
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Collapse group settings' })[0])
+
+    expect(screen.queryByLabelText('Group Name')).not.toBeInTheDocument()
   })
 
   it('lets the user delete the current chat from the header', async () => {

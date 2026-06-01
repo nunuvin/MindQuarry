@@ -51,3 +51,11 @@ node_modules/
 /playwright/.cache/
 /playwright/.auth/
 /mindquarry/playwright/.auth/
+
+*.trace
+*.network
+*.har
+*.zip
+*.last-run.json
+*.json
+*.jpeg

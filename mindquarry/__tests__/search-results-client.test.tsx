@@ -23,7 +23,7 @@ describe('SearchResultsClient', () => {
         },
         quarries: {
           items: [
-            { id: 'quarry-1', name: 'postgres', description: 'Database', visibility: 'members', accessLevel: 'members' },
+            { id: 'quarry-1', name: 'postgres', description: 'Database', visibility: 'members', accessLevel: 'staff' },
           ],
           nextOffset: null,
         },
@@ -57,9 +57,12 @@ describe('SearchResultsClient', () => {
     expect(screen.getByText('Edge legend')).toBeInTheDocument()
 
     await waitFor(() => {
-      expect(container.querySelector('[data-access-level="members"]')).toBeTruthy()
+      expect(container.querySelector('[data-access-level="staff"]')).toBeTruthy()
       expect(container.querySelector('[data-access-level="authenticated"]')).toBeTruthy()
       expect(container.querySelector('[data-access-level="admin"]')).toBeTruthy()
     })
+
+    expect(screen.getByText('Quarry staff')).toBeInTheDocument()
+    expect(screen.getAllByText('Instance Admin').length).toBeGreaterThanOrEqual(1)
   })
 })

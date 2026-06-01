@@ -7,6 +7,8 @@ MindQuarry uses two logical areas:
 - `mqauth`: Better Auth tables
 - `mq_public`: application tables for queries, answers, messaging, moderation, notifications, follows, and search support
 
+For the standalone schema diagram, see [ERD.md](ERD.md).
+
 ## What Each File Does
 
 - `extensions.sql`: enables required extensions such as `pgcrypto`, `unaccent`, and `pg_trgm`
@@ -81,3 +83,11 @@ Example:
 ```env
 DATABASE_URL="postgres://mqauth_user:your_strong_password_here@localhost:5432/mindquarry_db"
 ```
+
+## Related Docs
+
+- Repository overview: [../README.md](../README.md)
+- App overview: [../mindquarry/README.md](../mindquarry/README.md)
+- Getting started: [../mindquarry/docs/getting-started/README.md](../mindquarry/docs/getting-started/README.md)
+- Testing: [../mindquarry/docs/testing/README.md](../mindquarry/docs/testing/README.md)
+- Security review: [../sec-readme.md](../sec-readme.md)
